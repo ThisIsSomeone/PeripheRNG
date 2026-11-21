@@ -1,21 +1,8 @@
 import sys
 import time
-import pyaudio
+from audio import AUDIO_FORMAT_INT16, list_input_devices
 from camera import detect_camera_indices
 from evrng import EvRNG
-
-
-def list_audio_inputs():
-    audio = pyaudio.PyAudio()
-    try:
-        devices = []
-        for index in range(audio.get_device_count()):
-            info = audio.get_device_info_by_index(index)
-            if info["maxInputChannels"] > 0:
-                devices.append((index, info["name"]))
-        return devices
-    finally:
-        audio.terminate()
 
 
 def select_device(label, devices):
@@ -47,14 +34,14 @@ def main():
     rng = None
     try:
         print("[main] Detecting audio input devices", file=sys.stderr, flush=True)
-        audio_devices = list_audio_inputs()
+        audio_devices = list_input_devices()
         if not audio_devices:
             raise RuntimeError("No audio input devices were detected")
         audio_device_index = select_device("audio input", audio_devices)
 
         print(
             "[main] Scanning camera indexes 0-4 "
-            "(DirectShow; up to 2 seconds per index)",
+            "(up to 2 seconds per index)",
             file=sys.stderr,
             flush=True
         )
@@ -78,7 +65,7 @@ def main():
             flush=True
         )
         rng = EvRNG(buffer_size=1024,
-                    audio_format=pyaudio.paInt16,
+                    audio_format=AUDIO_FORMAT_INT16,
                     audio_samplerate=48000,
                     audio_device_index=audio_device_index,
                     camera_index=camera_index)

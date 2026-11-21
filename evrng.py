@@ -1,15 +1,15 @@
 import sys
 import hashlib
-import pyaudio
 import numpy as np
 import threading
 
+from audio import DEFAULT_AUDIO_FORMAT, open_input_stream
 from camera import open_camera
 
 
 class EvRNG:
     def __init__(self,
-                    audio_format = pyaudio.paInt32,
+                    audio_format = DEFAULT_AUDIO_FORMAT,
                     audio_samplerate = 48000,
                     buffer_size = 1024,
                     audio_device_index = None,
@@ -26,23 +26,12 @@ class EvRNG:
         self.bgthread = threading.Thread(target=self.threadfunc)
 
         self.chunksize = audio_samplerate // 10
-        self._log(
-            f"Opening audio input ({audio_samplerate} Hz, "
-            f"{self.chunksize} frames per read)"
+        self.audio_interface, self.audio_stream = open_input_stream(
+            audio_format=audio_format,
+            sample_rate=audio_samplerate,
+            frames_per_buffer=self.chunksize,
+            device_index=audio_device_index
         )
-        self.pyaudio = pyaudio.PyAudio()
-        audio_options = {
-            "format": audio_format,
-            "channels": 1,
-            "rate": audio_samplerate,
-            "input": True,
-            "output": False,
-            "frames_per_buffer": self.chunksize,
-        }
-        if audio_device_index is not None:
-            audio_options["input_device_index"] = audio_device_index
-        self.audio_stream = self.pyaudio.open(**audio_options)
-        self._log("Audio input opened")
 
         self.hashfunc = hashlib.blake2b()
 
@@ -50,7 +39,7 @@ class EvRNG:
             self.videostream = open_camera(camera_index, timeout=10)
         except Exception:
             self.audio_stream.close()
-            self.pyaudio.terminate()
+            self.audio_interface.terminate()
             raise
 
     def start(self, use_audio=True, use_video=True):
@@ -80,7 +69,7 @@ class EvRNG:
         if self.running:
             self.stop()
         self._log("Releasing audio and camera resources")
-        self.pyaudio.terminate()
+        self.audio_interface.terminate()
         self.videostream.release()
         self._log("Resources released")
 
