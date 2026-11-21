@@ -1,7 +1,22 @@
+import platform
 import sys
 import threading
 
 import cv2 as cv
+
+
+def _get_camera_backend():
+    system = platform.system()
+    if system == "Windows":
+        return cv.CAP_DSHOW, "DirectShow"
+    if system == "Linux":
+        distribution = platform.freedesktop_os_release().get("ID", "").lower()
+        if distribution == "ubuntu":
+            return cv.CAP_V4L2, "Video4Linux"
+
+    raise RuntimeError(
+        f"Camera capture is not configured for this operating system: {system}"
+    )
 
 
 def detect_camera_indices(max_index=5, timeout=2):
@@ -23,7 +38,6 @@ def detect_camera_indices(max_index=5, timeout=2):
 
 
 def open_camera(camera_index, timeout=10):
-    _log(f"Opening camera index {camera_index}")
     camera = _open_camera(camera_index, timeout)
     if not camera.isOpened():
         camera.release()
@@ -38,6 +52,8 @@ def open_camera(camera_index, timeout=10):
 
 
 def _open_camera(camera_index, timeout):
+    backend, backend_name = _get_camera_backend()
+    _log(f"Opening camera index {camera_index} with {backend_name}")
     camera_result = {}
     camera_opened = threading.Event()
     cancel_camera_open = threading.Event()
@@ -45,7 +61,7 @@ def _open_camera(camera_index, timeout):
 
     def open_camera_thread():
         try:
-            camera = cv.VideoCapture(camera_index, cv.CAP_DSHOW)
+            camera = cv.VideoCapture(camera_index, backend)
             with camera_result_lock:
                 cancel = cancel_camera_open.is_set()
                 if not cancel:
@@ -68,11 +84,11 @@ def _open_camera(camera_index, timeout):
         if late_camera is not None:
             late_camera.release()
         raise TimeoutError(
-            f"Timed out opening camera index {camera_index} with DirectShow"
+            f"Timed out opening camera index {camera_index} with {backend_name}"
         )
     if "error" in camera_result:
         raise RuntimeError(
-            f"Failed to open camera index {camera_index} with DirectShow"
+            f"Failed to open camera index {camera_index} with {backend_name}"
         ) from camera_result["error"]
 
     return camera_result["capture"]
