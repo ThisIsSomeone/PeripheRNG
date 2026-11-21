@@ -10,12 +10,14 @@ class EvRNG:
                     audio_format = pyaudio.paInt32,
                     audio_samplerate = 48000,
                     buffer_size = 1024,
-                    camera_index = 1
+                    camera_index = 0
         ):
 
         self.rngbuffer = np.zeros(buffer_size, dtype=np.int64)
         self.nstored = 0
         self.buffer_size = buffer_size
+        self.data_ready = threading.Event()
+        self.thread_error = None
 
         self.running = False
         self.bgthread = threading.Thread(target=self.threadfunc)
@@ -30,15 +32,25 @@ class EvRNG:
         self.hashfunc = hashlib.blake2b()
 
         self.videostream = cv.VideoCapture(camera_index)
+        if not self.videostream.isOpened():
+            self.pyaudio.terminate()
+            self.videostream.release()
+            raise RuntimeError(
+                f"Could not open camera at index {camera_index}. "
+                "Try another camera index or verify that the camera is available."
+            )
 
 
     def start(self, use_audio=True, use_video=True):
         self.running = True
         self.bgthread.start()
 
-        # wait until a number is available
-        while self.nstored == 0:
-            pass
+        if not self.data_ready.wait(timeout=10):
+            raise TimeoutError(
+                "No audio/video data received within 10 seconds; "
+                "check that the microphone and camera are available."
+            )
+        self._raise_thread_error()
 
     def stop(self):
         self.running = False
@@ -53,6 +65,7 @@ class EvRNG:
         self.videostream.release()
 
     def getint64(self):
+        self._raise_thread_error()
         if self.nstored <= 0:
             print("Warning: No random numbers available")
             return
@@ -72,35 +85,32 @@ class EvRNG:
             self.rngbuffer[-1] = num
 
     def threadfunc(self):
-        while self.running:
-            audiodata = self.audio_stream.read(self.chunksize)
-            self.hashfunc.update(audiodata)
+        try:
+            while self.running:
+                audiodata = self.audio_stream.read(
+                    self.chunksize,
+                    exception_on_overflow=False
+                )
+                self.hashfunc.update(audiodata)
 
-            ret, frame = self.videostream.read()
-            if ret:
-                self.hashfunc.update(frame.tobytes())
-            else:
-                print("AAA")
+                ret, frame = self.videostream.read()
+                if ret:
+                    self.hashfunc.update(frame.tobytes())
+                else:
+                    print("Camera frame capture failed")
 
+                hashdata = np.frombuffer(self.hashfunc.digest(), dtype=np.int64)
 
-            hashdata = np.frombuffer(self.hashfunc.digest(), dtype=np.int64)
+                for i in hashdata:
+                    self.addtobuf(i)
 
-            for i in hashdata:
-                self.addtobuf(i)
+                self.data_ready.set()
+                time.sleep(1/10)
+        except Exception as error:
+            self.thread_error = error
+            self.running = False
+            self.data_ready.set()
 
-            time.sleep(1/10)
-
-
-rng = EvRNG(buffer_size=1024,
-            audio_format=pyaudio.paInt16,
-            audio_samplerate=48000,
-            camera_index = 1)               # make rng instance
-rng.start()                                 # start rng in a background thread
-
-# get a random int every 0.1 seconds
-for i in range(10):
-    print(rng.getint64())
-    time.sleep(1)
-
-rng.stop()                                  # stop the rng background thread
-rng.free()                                  # de-init the rng
+    def _raise_thread_error(self):
+        if self.thread_error is not None:
+            raise RuntimeError("The audio/video capture thread failed") from self.thread_error

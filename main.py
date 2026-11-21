@@ -1,20 +1,25 @@
-#def __init__(self,
-                    audio_format = pyaudio.paInt32,
-                    audio_samplerate = 48000,
-                    buffer_size = 1024,
-                    camera_index = 1
-        ):
+import pyaudio
+import numpy as np
+import cv2 as cv
+import time
+from evrng import EvRNG
 
-rng = EvRNG(buffer_size=1024,
-            audio_format=pyaudio.paInt16,
-            audio_samplerate=48000,
-            camera_index = 1)               # make rng instance
-rng.start()                                 # start rng in a background thread
+def main():
+    rng = EvRNG(buffer_size=1024,
+                audio_format=pyaudio.paInt16,
+                audio_samplerate=48000,
+                camera_index=0)                 # make rng instance
 
-# get a random int every 0.1 seconds
-for i in range(10):
-    print(rng.getint64())
-    time.sleep(1)
+    try:
+        rng.start()                             # start rng in a background thread
 
-rng.stop()                                  # stop the rng background thread
-rng.free()                                  # de-init the rng
+        # get a random int every 0.1 seconds
+        for i in range(10):
+            print(rng.getint64(), flush=True)
+            time.sleep(1)
+    finally:
+        rng.free()                              # de-init the rng
+
+
+if __name__ == "__main__":
+    main()
