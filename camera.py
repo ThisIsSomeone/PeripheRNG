@@ -10,9 +10,7 @@ def _get_camera_backend():
     if system == "Windows":
         return cv.CAP_DSHOW, "DirectShow"
     if system == "Linux":
-        distribution = platform.freedesktop_os_release().get("ID", "").lower()
-        if distribution == "ubuntu":
-            return cv.CAP_V4L2, "Video4Linux"
+        return cv.CAP_V4L2, "Video4Linux"
 
     raise RuntimeError(
         f"Camera capture is not configured for this operating system: {system}"
