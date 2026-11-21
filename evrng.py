@@ -1,15 +1,18 @@
 import sys
 import hashlib
 import pyaudio
-import cv2 as cv
 import numpy as np
 import threading
+
+from camera import open_camera
+
 
 class EvRNG:
     def __init__(self,
                     audio_format = pyaudio.paInt32,
                     audio_samplerate = 48000,
                     buffer_size = 1024,
+                    audio_device_index = None,
                     camera_index = 0
         ):
 
@@ -28,74 +31,27 @@ class EvRNG:
             f"{self.chunksize} frames per read)"
         )
         self.pyaudio = pyaudio.PyAudio()
-        self.audio_stream = self.pyaudio.open(format=audio_format, channels=1,
-                                              rate=audio_samplerate, input=True,
-                                              output=False, frames_per_buffer=self.chunksize
-        )
+        audio_options = {
+            "format": audio_format,
+            "channels": 1,
+            "rate": audio_samplerate,
+            "input": True,
+            "output": False,
+            "frames_per_buffer": self.chunksize,
+        }
+        if audio_device_index is not None:
+            audio_options["input_device_index"] = audio_device_index
+        self.audio_stream = self.pyaudio.open(**audio_options)
         self._log("Audio input opened")
 
         self.hashfunc = hashlib.blake2b()
 
-        self._log(
-            f"Opening camera index {camera_index} with DirectShow "
-            "(10-second timeout)"
-        )
-        camera_result = {}
-        camera_opened = threading.Event()
-        cancel_camera_open = threading.Event()
-        camera_result_lock = threading.Lock()
-
-        def open_camera():
-            try:
-                camera = cv.VideoCapture(camera_index, cv.CAP_DSHOW)
-                with camera_result_lock:
-                    cancel = cancel_camera_open.is_set()
-                    if not cancel:
-                        camera_result["capture"] = camera
-                if cancel:
-                    camera.release()
-            except Exception as error:
-                with camera_result_lock:
-                    if not cancel_camera_open.is_set():
-                        camera_result["error"] = error
-            finally:
-                camera_opened.set()
-
-        camera_thread = threading.Thread(target=open_camera, daemon=True)
-        camera_thread.start()
-        if not camera_opened.wait(timeout=10):
-            with camera_result_lock:
-                cancel_camera_open.set()
-                late_camera = camera_result.pop("capture", None)
-            if late_camera is not None:
-                late_camera.release()
+        try:
+            self.videostream = open_camera(camera_index, timeout=10)
+        except Exception:
             self.audio_stream.close()
             self.pyaudio.terminate()
-            raise TimeoutError(
-                f"Timed out opening camera index {camera_index} with DirectShow. "
-                "Check camera permissions, close apps using the camera, "
-                "or try another camera index."
-            )
-        if "error" in camera_result:
-            self.audio_stream.close()
-            self.pyaudio.terminate()
-            raise RuntimeError(
-                f"Failed to open camera index {camera_index} with DirectShow"
-            ) from camera_result["error"]
-
-        self.videostream = camera_result["capture"]
-        self._log("Camera open call returned")
-        if not self.videostream.isOpened():
-            self._log(f"Camera index {camera_index} could not be opened")
-            self.videostream.release()
-            self.audio_stream.close()
-            self.pyaudio.terminate()
-            raise RuntimeError(
-                f"Could not open camera at index {camera_index}. "
-                "Try another camera index or verify that the camera is available."
-            )
-        self._log("Camera opened")
-
+            raise
 
     def start(self, use_audio=True, use_video=True):
         self.running = True
