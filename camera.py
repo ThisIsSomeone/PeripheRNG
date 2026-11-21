@@ -20,7 +20,6 @@ def _get_camera_backend():
 def detect_camera_indices(max_index=5, timeout=2):
     detected = []
     for index in range(max_index):
-        _log(f"Checking camera index {index}")
         try:
             camera = _open_camera(index, timeout)
         except TimeoutError as error:
@@ -29,14 +28,13 @@ def detect_camera_indices(max_index=5, timeout=2):
 
         if camera.isOpened():
             detected.append(index)
-            _log(f"Detected camera index {index}")
         camera.release()
 
     return detected
 
 
 def open_camera(camera_index, timeout=10):
-    camera = _open_camera(camera_index, timeout)
+    camera = _open_camera(camera_index, timeout, log_open=True)
     if not camera.isOpened():
         camera.release()
         raise RuntimeError(
@@ -45,13 +43,13 @@ def open_camera(camera_index, timeout=10):
             "or try another camera index."
         )
 
-    _log(f"Camera index {camera_index} opened")
     return camera
 
 
-def _open_camera(camera_index, timeout):
+def _open_camera(camera_index, timeout, log_open=False):
     backend, backend_name = _get_camera_backend()
-    _log(f"Opening camera index {camera_index} with {backend_name}")
+    if log_open:
+        _log(f"Opening camera index {camera_index} with {backend_name}")
     camera_result = {}
     camera_opened = threading.Event()
     cancel_camera_open = threading.Event()
@@ -93,4 +91,4 @@ def _open_camera(camera_index, timeout):
 
 
 def _log(message):
-    print(f"[camera] {message}", file=sys.stderr, flush=True)
+    print(message, file=sys.stderr, flush=True)

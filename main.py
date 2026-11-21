@@ -33,14 +33,14 @@ def select_device(label, devices):
 def main():
     rng = None
     try:
-        print("[main] Detecting audio input devices", file=sys.stderr, flush=True)
+        print("Detecting audio input devices...", file=sys.stderr, flush=True)
         audio_devices = list_input_devices()
         if not audio_devices:
             raise RuntimeError("No audio input devices were detected")
         audio_device_index = select_device("audio input", audio_devices)
 
         print(
-            "[main] Scanning camera indexes 0-4 "
+            "Scanning camera indexes 0-4 "
             "(up to 2 seconds per index)",
             file=sys.stderr,
             flush=True
@@ -59,7 +59,7 @@ def main():
         camera_index = select_device("camera", camera_devices)
 
         print(
-            f"[main] Selected audio index {audio_device_index} and "
+            f"Selected audio index {audio_device_index} and "
             f"camera index {camera_index}",
             file=sys.stderr,
             flush=True
@@ -70,16 +70,16 @@ def main():
                     audio_device_index=audio_device_index,
                     camera_index=camera_index)
 
-        print("[main] Starting capture", file=sys.stderr, flush=True)
+        print("Starting capture...", file=sys.stderr, flush=True)
         rng.start()
 
-        print("[main] Capture started; generating 10 values", file=sys.stderr, flush=True)
+        print("Capture started; generating 10 values.", file=sys.stderr, flush=True)
         for i in range(10):
-            print(f"[main] Value {i + 1}: {rng.getint64()}", flush=True)
+            print(f"Value {i + 1}: {rng.getint64()}", flush=True)
             time.sleep(1)
     finally:
         if rng is not None:
-            print("[main] Releasing devices", file=sys.stderr, flush=True)
+            print("Releasing devices...", file=sys.stderr, flush=True)
             rng.free()
 
 

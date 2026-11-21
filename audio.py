@@ -23,8 +23,7 @@ def list_input_devices():
 def open_input_stream(audio_format, sample_rate, frames_per_buffer,
                       device_index=None):
     print(
-        f"[audio] Opening input at {sample_rate} Hz "
-        f"({frames_per_buffer} frames per read)",
+        f"Opening audio input at {sample_rate} Hz...",
         file=sys.stderr,
         flush=True
     )
@@ -46,5 +45,5 @@ def open_input_stream(audio_format, sample_rate, frames_per_buffer,
         audio.terminate()
         raise
 
-    print("[audio] Input opened", file=sys.stderr, flush=True)
+    print("Audio input ready.", file=sys.stderr, flush=True)
     return audio, stream
