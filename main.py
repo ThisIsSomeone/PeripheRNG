@@ -205,7 +205,6 @@ def start(rng, use_audio=True, use_video=True):
         if active_capture_sources == requested_sources:
             print("Capture already running.", file=sys.stderr, flush=True)
             return rng
-        print("Switching capture source mode...", file=sys.stderr, flush=True)
         stop(rng)
 
     available_sources = {
@@ -223,7 +222,6 @@ def start(rng, use_audio=True, use_video=True):
         or (use_video and not available_sources["video"])
     )
     if not initialised or missing_requested_source:
-        print("Initializing selected capture sources...", file=sys.stderr, flush=True)
         rng = init(
             rng,
             current_device_options,
@@ -375,11 +373,10 @@ def init(rng, device_options=None, use_audio=True, use_video=True):
         device_options = validate_device_options(device_options)
 
     if running:
-        print("Capture already running. Stopping...", file=sys.stderr, flush=True)
         stop(rng)
     if initialised:
-        print("Devices already initialised. Re-initialising...", file=sys.stderr, flush=True)
         free(rng)
+    print("Initializing selected capture sources...", file=sys.stderr, flush=True)
 
     new_rng = None
     try:
@@ -454,26 +451,21 @@ def request_values(rng, count):
         raise ValueError("count must be a positive integer")
 
     if not running:
-        print("Capture not running. Starting...", file=sys.stderr, flush=True)
         rng = start(rng)
 
     print(f"Requesting {count} random values...", file=sys.stderr, flush=True)
-    values = []
     for index in range(count):
         value = get_next_value(rng)
-        values.append(value)
         print(f"Value {index + 1}: {value}", flush=True)
         log_rng_value(value, "request")
     print(
-        f"Received {len(values)} requested values.",
+        f"Received {count} requested values.",
         file=sys.stderr,
         flush=True
     )
-    return values
 
 def test(rng):
     if not running:
-        print("Capture not running. Starting...", file=sys.stderr, flush=True)
         rng = start(rng)
     for i in range(10):
         value = get_next_value(rng)
