@@ -24,8 +24,8 @@ LOG_FIELDS = (
     "ones_count",
     "process_cpu_percent_of_one_core",
     "logical_cpu_count",
-    "audio_device_index",
-    "camera_index",
+    "audio_used",
+    "video_used",
     "audio_format",
     "audio_samplerate",
     "buffer_size",
@@ -40,6 +40,7 @@ initialised = False
 running = False
 rng = None
 current_device_options = None
+active_capture_sources = None
 output_log_file = None
 output_log_writer = None
 output_log_path = None
@@ -49,13 +50,28 @@ last_cpu_sample = None
 def timestamp():
     return datetime.now().astimezone().isoformat(timespec="milliseconds")
 
+def capture_log_fields():
+    if active_capture_sources is None:
+        raise RuntimeError("Capture source metadata is unavailable")
+
+    use_audio = active_capture_sources["audio"]
+    use_video = active_capture_sources["video"]
+    return {
+        "logical_cpu_count": LOGICAL_CPU_COUNT,
+        "audio_used": str(use_audio).lower(),
+        "video_used": str(use_video).lower(),
+        "audio_format": "paInt16" if use_audio else "",
+        "audio_samplerate": 48000 if use_audio else "",
+        "buffer_size": 1024,
+        "platform": SYSTEM_PLATFORM,
+        "python_version": PYTHON_VERSION,
+    }
+
 def log_rng_value(value, source):
     global output_log_sequence, last_cpu_sample
 
     if output_log_writer is None:
         return
-    if current_device_options is None:
-        raise RuntimeError("Device options are unavailable for RNG output metadata")
 
     wall_time = time.perf_counter()
     process_time = time.process_time()
@@ -83,14 +99,7 @@ def log_rng_value(value, source):
         "bit_width": 64,
         "ones_count": bin(unsigned_value).count("1"),
         "process_cpu_percent_of_one_core": cpu_percent,
-        "logical_cpu_count": LOGICAL_CPU_COUNT,
-        "audio_device_index": current_device_options["audio_device_index"],
-        "camera_index": current_device_options["camera_index"],
-        "audio_format": "paInt16",
-        "audio_samplerate": 48000,
-        "buffer_size": 1024,
-        "platform": SYSTEM_PLATFORM,
-        "python_version": PYTHON_VERSION,
+        **capture_log_fields(),
     })
     output_log_file.flush()
 
@@ -99,21 +108,11 @@ def log_capture_event(event):
 
     if output_log_writer is None:
         return
-    if current_device_options is None:
-        raise RuntimeError("Device options are unavailable for capture metadata")
-
     output_log_writer.writerow({
         "timestamp": timestamp(),
         "event": event,
         "source": "capture",
-        "logical_cpu_count": LOGICAL_CPU_COUNT,
-        "audio_device_index": current_device_options["audio_device_index"],
-        "camera_index": current_device_options["camera_index"],
-        "audio_format": "paInt16",
-        "audio_samplerate": 48000,
-        "buffer_size": 1024,
-        "platform": SYSTEM_PLATFORM,
-        "python_version": PYTHON_VERSION,
+        **capture_log_fields(),
     })
     output_log_file.flush()
 
@@ -193,30 +192,60 @@ def select_device(label, devices):
             return index
         print("That index is not in the detected device list.")
 
-def start(rng):
-    global running
+def start(rng, use_audio=True, use_video=True):
+    global running, active_capture_sources
 
+    if not isinstance(use_audio, bool) or not isinstance(use_video, bool):
+        raise ValueError("Capture source selections must be booleans")
+    if not use_audio and not use_video:
+        raise ValueError("At least one capture source must be enabled")
+
+    requested_sources = {"audio": use_audio, "video": use_video}
     if running:
-        print("Capture already running.", file=sys.stderr, flush=True)
-        return rng
+        if active_capture_sources == requested_sources:
+            print("Capture already running.", file=sys.stderr, flush=True)
+            return rng
+        print("Switching capture source mode...", file=sys.stderr, flush=True)
+        stop(rng)
 
-    if not initialised:
-        print("Devices not initialised. Initialising...", file=sys.stderr, flush=True)
-        rng = init(rng)
+    available_sources = {
+        "audio": (
+            current_device_options is not None
+            and current_device_options["audio_device_index"] is not None
+        ),
+        "video": (
+            current_device_options is not None
+            and current_device_options["camera_index"] is not None
+        ),
+    }
+    missing_requested_source = (
+        (use_audio and not available_sources["audio"])
+        or (use_video and not available_sources["video"])
+    )
+    if not initialised or missing_requested_source:
+        print("Initializing selected capture sources...", file=sys.stderr, flush=True)
+        rng = init(
+            rng,
+            current_device_options,
+            use_audio=use_audio,
+            use_video=use_video
+        )
 
     print("Starting capture...", file=sys.stderr, flush=True)
     try:
-        rng.start()
+        rng.start(use_audio=use_audio, use_video=use_video)
     except Exception:
         running = False
+        active_capture_sources = None
         raise
     running = True
+    active_capture_sources = requested_sources
     globals()["rng"] = rng
     log_capture_event("capture_started")
     return rng
 
 def stop(rng):
-    global running
+    global running, active_capture_sources
 
     if not running:
         print("Capture not running. Nothing to stop.", file=sys.stderr, flush=True)
@@ -224,33 +253,50 @@ def stop(rng):
     print("Stopping capture...", file=sys.stderr, flush=True)
     rng.stop()
     running = False
-    log_capture_event("capture_stopped")
+    try:
+        log_capture_event("capture_stopped")
+    finally:
+        active_capture_sources = None
 
-def select_device_options():
-    print("Detecting audio input devices...", file=sys.stderr, flush=True)
-    audio_devices = list_input_devices()
-    if not audio_devices:
-        raise RuntimeError("No audio input devices were detected")
-    audio_device_index = select_device("audio input", audio_devices)
+def select_device_options(use_audio=True, use_video=True, existing_options=None):
+    if not use_audio and not use_video:
+        raise ValueError("At least one capture source must be enabled")
 
-    print(
-        "Scanning camera indexes 0-4 "
-        "(up to 2 seconds per index)",
-        file=sys.stderr,
-        flush=True
-    )
-    camera_indexes = detect_camera_indices()
-    if not camera_indexes:
-        raise RuntimeError(
-            "No cameras were detected at indexes 0-4. "
-            "Check camera permissions, or increase the scan range in "
-            "camera.detect_camera_indices."
-        )
-    camera_devices = [
-        (index, f"Camera index {index}")
-        for index in camera_indexes
-    ]
-    camera_index = select_device("camera", camera_devices)
+    existing_options = existing_options or {}
+    audio_device_index = None
+    camera_index = None
+
+    if use_audio:
+        audio_device_index = existing_options.get("audio_device_index")
+        if audio_device_index is None:
+            print("Detecting audio input devices...", file=sys.stderr, flush=True)
+            audio_devices = list_input_devices()
+            if not audio_devices:
+                raise RuntimeError("No audio input devices were detected")
+            audio_device_index = select_device("audio input", audio_devices)
+
+    if use_video:
+        camera_index = existing_options.get("camera_index")
+        if camera_index is None:
+            print(
+                "Scanning camera indexes 0-4 "
+                "(up to 2 seconds per index)",
+                file=sys.stderr,
+                flush=True
+            )
+            camera_indexes = detect_camera_indices()
+            if not camera_indexes:
+                raise RuntimeError(
+                    "No cameras were detected at indexes 0-4. "
+                    "Check camera permissions, or increase the scan range in "
+                    "camera.detect_camera_indices."
+                )
+            camera_devices = [
+                (index, f"Camera index {index}")
+                for index in camera_indexes
+            ]
+            camera_index = select_device("camera", camera_devices)
+
     return {
         "audio_device_index": audio_device_index,
         "camera_index": camera_index,
@@ -263,9 +309,13 @@ def validate_device_options(options):
     validated = {}
     for key in ("audio_device_index", "camera_index"):
         value = options.get(key)
-        if type(value) is not int or value < 0:
-            raise ValueError(f"Config field '{key}' must be a non-negative integer")
+        if value is not None and (type(value) is not int or value < 0):
+            raise ValueError(
+                f"Config field '{key}' must be null or a non-negative integer"
+            )
         validated[key] = value
+    if all(value is None for value in validated.values()):
+        raise ValueError("Config must include at least one device")
     return validated
 
 def config_path(name):
@@ -306,11 +356,21 @@ def load_config(name):
 
 def init_from_file(rng):
     name = input("Config name (without .json): ")
-    return init(rng, load_config(name))
+    device_options = load_config(name)
+    return init(
+        rng,
+        device_options,
+        use_audio=device_options["audio_device_index"] is not None,
+        use_video=device_options["camera_index"] is not None
+    )
 
-def init(rng, device_options=None):
+def init(rng, device_options=None, use_audio=True, use_video=True):
     global initialised, running, current_device_options
 
+    if not isinstance(use_audio, bool) or not isinstance(use_video, bool):
+        raise ValueError("Capture source selections must be booleans")
+    if not use_audio and not use_video:
+        raise ValueError("At least one capture source must be enabled")
     if device_options is not None:
         device_options = validate_device_options(device_options)
 
@@ -323,12 +383,20 @@ def init(rng, device_options=None):
 
     new_rng = None
     try:
-        if device_options is None:
-            device_options = select_device_options()
-
+        device_options = select_device_options(
+            use_audio,
+            use_video,
+            device_options
+        )
+        selected_devices = []
+        if use_audio:
+            selected_devices.append(
+                f"audio index {device_options['audio_device_index']}"
+            )
+        if use_video:
+            selected_devices.append(f"camera index {device_options['camera_index']}")
         print(
-            f"Selected audio index {device_options['audio_device_index']} and "
-            f"camera index {device_options['camera_index']}",
+            f"Selected {' and '.join(selected_devices)}",
             file=sys.stderr,
             flush=True
         )
@@ -336,7 +404,9 @@ def init(rng, device_options=None):
                         audio_format=AUDIO_FORMAT_INT16,
                         audio_samplerate=48000,
                         audio_device_index=device_options["audio_device_index"],
-                        camera_index=device_options["camera_index"])
+                        camera_index=device_options["camera_index"],
+                        use_audio=use_audio,
+                        use_video=use_video)
         initialised = True
         current_device_options = device_options
         globals()["rng"] = new_rng
@@ -350,7 +420,7 @@ def init(rng, device_options=None):
         raise
 
 def free(rng):
-    global initialised, running
+    global initialised, running, active_capture_sources
 
     if not initialised:
         print("Devices not initialised. Nothing to free.", file=sys.stderr, flush=True)
@@ -368,6 +438,7 @@ def free(rng):
         finally:
             initialised = False
             running = False
+            active_capture_sources = None
             globals()["rng"] = None
 
 def get_next_value(rng):
@@ -416,21 +487,23 @@ def main():
 
     menu = {
         "1": ("Initialize devices", lambda: init(rng)),
-        "2": ("Start capture", lambda: start(rng)),
-        "3": ("Stop capture", lambda: stop(rng)),
-        "4": ("Free devices", lambda: free(rng)),
-        "5": ("Request random values", None),
-        "6": ("Run 10-value test", lambda: test(rng)),
-        "7": ("Save device config", lambda: save_config()),
-        "8": ("Initialize from config file", lambda: init_from_file(rng)),
-        "9": ("Toggle RNG output logging", lambda: toggle_output_log()),
+        "2": ("Start capture (audio + video)", lambda: start(rng)),
+        "3": ("Start capture (audio only)", lambda: start(rng, True, False)),
+        "4": ("Start capture (video only)", lambda: start(rng, False, True)),
+        "5": ("Stop capture", lambda: stop(rng)),
+        "6": ("Free devices", lambda: free(rng)),
+        "7": ("Request random values", None),
+        "8": ("Run 10-value test", lambda: test(rng)),
+        "9": ("Save device config", lambda: save_config()),
+        "10": ("Initialize from config file", lambda: init_from_file(rng)),
+        "11": ("Toggle RNG output logging", lambda: toggle_output_log()),
     }
 
     try:
         while True:
             print("\nPeripheRNG menu:")
             for key, (label, _) in menu.items():
-                if key == "9":
+                if key == "11":
                     label = (
                         "Stop RNG output logging"
                         if output_log_file is not None
@@ -448,7 +521,7 @@ def main():
                     print("Unknown menu choice.")
                     continue
 
-                if choice == "5":
+                if choice == "7":
                     while True:
                         try:
                             count = int(input("Number of values: ").strip())

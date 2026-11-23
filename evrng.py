@@ -13,8 +13,14 @@ class EvRNG:
                     audio_samplerate = 48000,
                     buffer_size = 1024,
                     audio_device_index = None,
-                    camera_index = 0
+                    camera_index = 0,
+                    use_audio = True,
+                    use_video = True
         ):
+        if not isinstance(use_audio, bool) or not isinstance(use_video, bool):
+            raise ValueError("Capture source selections must be booleans")
+        if not use_audio and not use_video:
+            raise ValueError("At least one capture source must be enabled")
 
         self.rngbuffer = np.zeros(buffer_size, dtype=np.int64)
         self.nstored = 0
@@ -24,40 +30,77 @@ class EvRNG:
 
         self.running = False
         self.bgthread = None
+        self.audio_enabled = use_audio
+        self.video_enabled = use_video
+        self.use_audio = use_audio
+        self.use_video = use_video
 
         self.chunksize = audio_samplerate // 10
-        self.audio_interface, self.audio_stream = open_input_stream(
-            audio_format=audio_format,
-            sample_rate=audio_samplerate,
-            frames_per_buffer=self.chunksize,
-            device_index=audio_device_index
-        )
-
+        self.audio_interface = None
+        self.audio_stream = None
+        self.videostream = None
         self.hashfunc = hashlib.blake2b()
 
         try:
-            self.videostream = open_camera(camera_index, timeout=10)
+            if use_audio:
+                self.audio_interface, self.audio_stream = open_input_stream(
+                    audio_format=audio_format,
+                    sample_rate=audio_samplerate,
+                    frames_per_buffer=self.chunksize,
+                    device_index=audio_device_index
+                )
+            if use_video:
+                self.videostream = open_camera(camera_index, timeout=10)
         except Exception:
-            self.audio_stream.close()
-            self.audio_interface.terminate()
+            try:
+                if self.audio_stream is not None:
+                    self.audio_stream.close()
+            finally:
+                try:
+                    if self.audio_interface is not None:
+                        self.audio_interface.terminate()
+                finally:
+                    if self.videostream is not None:
+                        self.videostream.release()
             raise
 
-    def start(self):
+    def start(self, use_audio=None, use_video=None):
         if self.running:
             raise RuntimeError("Capture is already running")
         if self.bgthread is not None and self.bgthread.is_alive():
             raise RuntimeError("The previous capture worker is still running")
 
+        if use_audio is None:
+            use_audio = self.audio_enabled
+        if use_video is None:
+            use_video = self.video_enabled
+        if not isinstance(use_audio, bool) or not isinstance(use_video, bool):
+            raise ValueError("Capture source selections must be booleans")
+        if not use_audio and not use_video:
+            raise ValueError("At least one capture source must be enabled")
+        if use_audio and not self.audio_enabled:
+            raise RuntimeError("Audio was not initialized for this capture")
+        if use_video and not self.video_enabled:
+            raise RuntimeError("Video was not initialized for this capture")
+
         self.data_ready.clear()
         self.thread_error = None
+        self.use_audio = use_audio
+        self.use_video = use_video
         self.running = True
         self.bgthread = threading.Thread(target=self.threadfunc)
         self.bgthread.start()
 
         if not self.data_ready.wait(timeout=10):
+            if use_audio and use_video:
+                sources = "audio and video"
+            elif use_audio:
+                sources = "audio"
+            else:
+                sources = "video"
             raise TimeoutError(
-                "No audio/video data received within 10 seconds; "
-                "check that the microphone and camera are available."
+                f"No {sources} data received within 10 seconds; "
+                "check that the selected capture device is available."
             )
         self._raise_thread_error()
 
@@ -71,12 +114,15 @@ class EvRNG:
             self.stop()
         finally:
             try:
-                self.audio_stream.close()
+                if self.audio_stream is not None:
+                    self.audio_stream.close()
             finally:
                 try:
-                    self.audio_interface.terminate()
+                    if self.audio_interface is not None:
+                        self.audio_interface.terminate()
                 finally:
-                    self.videostream.release()
+                    if self.videostream is not None:
+                        self.videostream.release()
 
     def getint64(self):
         self._raise_thread_error()
@@ -102,22 +148,35 @@ class EvRNG:
         try:
             camera_capture_warning_shown = False
             while self.running:
-                audiodata = self.audio_stream.read(
-                    self.chunksize,
-                    exception_on_overflow=False
-                )
-                self.hashfunc.update(audiodata)
-
-                ret, frame = self.videostream.read()
-                if ret:
-                    self.hashfunc.update(frame.tobytes())
-                elif not camera_capture_warning_shown:
-                    print(
-                        "Camera frame capture failed; continuing with audio.",
-                        file=sys.stderr,
-                        flush=True
+                source_updated = False
+                if self.use_audio:
+                    audiodata = self.audio_stream.read(
+                        self.chunksize,
+                        exception_on_overflow=False
                     )
-                    camera_capture_warning_shown = True
+                    self.hashfunc.update(audiodata)
+                    source_updated = True
+
+                if self.use_video:
+                    ret, frame = self.videostream.read()
+                    if ret:
+                        self.hashfunc.update(frame.tobytes())
+                        source_updated = True
+                    elif not camera_capture_warning_shown:
+                        message = (
+                            "Camera frame capture failed; continuing with audio."
+                            if self.use_audio
+                            else "Camera frame capture failed in video-only mode."
+                        )
+                        print(message, file=sys.stderr, flush=True)
+                        camera_capture_warning_shown = True
+                    if not ret and not self.use_audio:
+                        raise RuntimeError(
+                            "Camera frame capture failed in video-only mode"
+                        )
+
+                if not source_updated:
+                    continue
 
                 hashdata = np.frombuffer(self.hashfunc.digest(), dtype=np.int64)
 
