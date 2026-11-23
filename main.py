@@ -1,6 +1,10 @@
+import csv
 import json
+import os
+import platform
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 from audio import AUDIO_FORMAT_INT16, list_input_devices
@@ -8,11 +12,132 @@ from camera import detect_camera_indices
 from evrng import EvRNG
 
 CONFIG_DIRECTORY = Path(__file__).resolve().parent / "configs"
+LOG_DIRECTORY = Path(__file__).resolve().parent / "logs"
+LOG_FIELDS = (
+    "timestamp",
+    "event",
+    "source",
+    "sequence",
+    "value",
+    "value_hex",
+    "bit_width",
+    "ones_count",
+    "process_cpu_percent_of_one_core",
+    "logical_cpu_count",
+    "audio_device_index",
+    "camera_index",
+    "audio_format",
+    "audio_samplerate",
+    "buffer_size",
+    "platform",
+    "python_version",
+)
+SYSTEM_PLATFORM = platform.platform()
+LOGICAL_CPU_COUNT = os.cpu_count()
+PYTHON_VERSION = platform.python_version()
 
 initialised = False
 running = False
 rng = None
 current_device_options = None
+output_log_file = None
+output_log_writer = None
+output_log_path = None
+output_log_sequence = 0
+last_cpu_sample = None
+
+def timestamp():
+    return datetime.now().astimezone().isoformat(timespec="milliseconds")
+
+def log_rng_value(value, source):
+    global output_log_sequence, last_cpu_sample
+
+    if output_log_writer is None:
+        return
+    if current_device_options is None:
+        raise RuntimeError("Device options are unavailable for RNG output metadata")
+
+    wall_time = time.perf_counter()
+    process_time = time.process_time()
+    cpu_percent = ""
+    if last_cpu_sample is not None:
+        previous_wall_time, previous_process_time = last_cpu_sample
+        elapsed = wall_time - previous_wall_time
+        if elapsed > 0:
+            cpu_percent = round(
+                (process_time - previous_process_time) / elapsed * 100,
+                2
+            )
+    last_cpu_sample = (wall_time, process_time)
+
+    value = int(value)
+    unsigned_value = value & ((1 << 64) - 1)
+    output_log_sequence += 1
+    output_log_writer.writerow({
+        "timestamp": timestamp(),
+        "event": "rng_value",
+        "source": source,
+        "sequence": output_log_sequence,
+        "value": value,
+        "value_hex": f"0x{unsigned_value:016x}",
+        "bit_width": 64,
+        "ones_count": bin(unsigned_value).count("1"),
+        "process_cpu_percent_of_one_core": cpu_percent,
+        "logical_cpu_count": LOGICAL_CPU_COUNT,
+        "audio_device_index": current_device_options["audio_device_index"],
+        "camera_index": current_device_options["camera_index"],
+        "audio_format": "paInt16",
+        "audio_samplerate": 48000,
+        "buffer_size": 1024,
+        "platform": SYSTEM_PLATFORM,
+        "python_version": PYTHON_VERSION,
+    })
+    output_log_file.flush()
+
+def close_output_log():
+    global output_log_file, output_log_writer, output_log_path, last_cpu_sample
+
+    if output_log_file is None:
+        return
+    try:
+        output_log_file.flush()
+    finally:
+        try:
+            output_log_file.close()
+        finally:
+            output_log_file = None
+            output_log_writer = None
+            output_log_path = None
+            last_cpu_sample = None
+
+def toggle_output_log():
+    global output_log_file, output_log_writer, output_log_path
+    global output_log_sequence, last_cpu_sample
+
+    if output_log_file is not None:
+        path = output_log_path
+        close_output_log()
+        print(f"Stopped RNG output log: {path}")
+        return
+
+    LOG_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    filename = f"rng_output_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.csv"
+    path = LOG_DIRECTORY / filename
+    log_file = path.open("x", newline="", encoding="utf-8")
+    writer = csv.DictWriter(log_file, fieldnames=LOG_FIELDS)
+    try:
+        writer.writeheader()
+        log_file.flush()
+    except Exception:
+        log_file.close()
+        raise
+
+    output_log_file = log_file
+    output_log_writer = writer
+    output_log_path = path
+    output_log_sequence = 0
+    last_cpu_sample = (time.perf_counter(), time.process_time())
+    print(f"RNG output log: {path}")
 
 def select_device(label, devices):
     print(f"\nAvailable {label} devices:")
@@ -232,6 +357,7 @@ def request_values(rng, count):
         value = get_next_value(rng)
         values.append(value)
         print(f"Value {index + 1}: {value}", flush=True)
+        log_rng_value(value, "request")
     print(
         f"Received {len(values)} requested values.",
         file=sys.stderr,
@@ -244,7 +370,9 @@ def test(rng):
         print("Capture not running. Starting...", file=sys.stderr, flush=True)
         rng = start(rng)
     for i in range(10):
-        print(f"Value {i + 1}: {get_next_value(rng)}", flush=True)
+        value = get_next_value(rng)
+        print(f"Value {i + 1}: {value}", flush=True)
+        log_rng_value(value, "test")
         time.sleep(1)
 
 
@@ -260,12 +388,19 @@ def main():
         "6": ("Run 10-value test", lambda: test(rng)),
         "7": ("Save device config", lambda: save_config()),
         "8": ("Initialize from config file", lambda: init_from_file(rng)),
+        "9": ("Toggle RNG output logging", lambda: toggle_output_log()),
     }
 
     try:
         while True:
             print("\nPeripheRNG menu:")
             for key, (label, _) in menu.items():
+                if key == "9":
+                    label = (
+                        "Stop RNG output logging"
+                        if output_log_file is not None
+                        else "Start RNG output logging"
+                    )
                 print(f"  [{key}] {label}")
             print("  [q] Quit")
 
@@ -296,8 +431,11 @@ def main():
             except Exception as error:
                 print(f"Error: {error}", file=sys.stderr, flush=True)
     finally:
-        if initialised:
-            free(rng)
+        try:
+            if initialised:
+                free(rng)
+        finally:
+            close_output_log()
 
 if __name__ == "__main__":
     main()
