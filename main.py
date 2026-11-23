@@ -94,6 +94,34 @@ def log_rng_value(value, source):
     })
     output_log_file.flush()
 
+def log_capture_event(event):
+    global last_cpu_sample
+
+    if output_log_writer is None:
+        return
+    if current_device_options is None:
+        raise RuntimeError("Device options are unavailable for capture metadata")
+
+    output_log_writer.writerow({
+        "timestamp": timestamp(),
+        "event": event,
+        "source": "capture",
+        "logical_cpu_count": LOGICAL_CPU_COUNT,
+        "audio_device_index": current_device_options["audio_device_index"],
+        "camera_index": current_device_options["camera_index"],
+        "audio_format": "paInt16",
+        "audio_samplerate": 48000,
+        "buffer_size": 1024,
+        "platform": SYSTEM_PLATFORM,
+        "python_version": PYTHON_VERSION,
+    })
+    output_log_file.flush()
+
+    if event in ("capture_started", "capture_active"):
+        last_cpu_sample = (time.perf_counter(), time.process_time())
+    elif event == "capture_stopped":
+        last_cpu_sample = None
+
 def close_output_log():
     global output_log_file, output_log_writer, output_log_path, last_cpu_sample
 
@@ -136,7 +164,9 @@ def toggle_output_log():
     output_log_writer = writer
     output_log_path = path
     output_log_sequence = 0
-    last_cpu_sample = (time.perf_counter(), time.process_time())
+    last_cpu_sample = None
+    if running:
+        log_capture_event("capture_active")
     print(f"RNG output log: {path}")
 
 def select_device(label, devices):
@@ -177,12 +207,13 @@ def start(rng):
     print("Starting capture...", file=sys.stderr, flush=True)
     try:
         rng.start()
-        running = True
-        globals()["rng"] = rng
-        return rng
     except Exception:
         running = False
         raise
+    running = True
+    globals()["rng"] = rng
+    log_capture_event("capture_started")
+    return rng
 
 def stop(rng):
     global running
@@ -193,6 +224,7 @@ def stop(rng):
     print("Stopping capture...", file=sys.stderr, flush=True)
     rng.stop()
     running = False
+    log_capture_event("capture_stopped")
 
 def select_device_options():
     print("Detecting audio input devices...", file=sys.stderr, flush=True)
@@ -330,6 +362,9 @@ def free(rng):
     finally:
         try:
             rng.free()
+            if running:
+                running = False
+                log_capture_event("capture_stopped")
         finally:
             initialised = False
             running = False
