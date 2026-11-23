@@ -23,7 +23,7 @@ class EvRNG:
         self.thread_error = None
 
         self.running = False
-        self.bgthread = threading.Thread(target=self.threadfunc)
+        self.bgthread = None
 
         self.chunksize = audio_samplerate // 10
         self.audio_interface, self.audio_stream = open_input_stream(
@@ -42,8 +42,16 @@ class EvRNG:
             self.audio_interface.terminate()
             raise
 
-    def start(self, use_audio=True, use_video=True):
+    def start(self):
+        if self.running:
+            raise RuntimeError("Capture is already running")
+        if self.bgthread is not None and self.bgthread.is_alive():
+            raise RuntimeError("The previous capture worker is still running")
+
+        self.data_ready.clear()
+        self.thread_error = None
         self.running = True
+        self.bgthread = threading.Thread(target=self.threadfunc)
         self.bgthread.start()
 
         if not self.data_ready.wait(timeout=10):
@@ -55,15 +63,20 @@ class EvRNG:
 
     def stop(self):
         self.running = False
-        self.audio_stream.close()
-
-        self.bgthread.join()
+        if self.bgthread is not None and self.bgthread.ident is not None:
+            self.bgthread.join()
 
     def free(self):
-        if self.running:
+        try:
             self.stop()
-        self.audio_interface.terminate()
-        self.videostream.release()
+        finally:
+            try:
+                self.audio_stream.close()
+            finally:
+                try:
+                    self.audio_interface.terminate()
+                finally:
+                    self.videostream.release()
 
     def getint64(self):
         self._raise_thread_error()
