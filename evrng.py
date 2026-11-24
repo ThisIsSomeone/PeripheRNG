@@ -35,7 +35,8 @@ class EvRNG:
         self.use_audio = use_audio
         self.use_video = use_video
 
-        self.chunksize = audio_samplerate // 10
+        # self.chunksize = audio_samplerate // 10
+        self.chunksize = 256 # Fitting the block size for blake2b
         self.audio_interface = None
         self.audio_stream = None
         self.videostream = None
@@ -154,6 +155,7 @@ class EvRNG:
                         self.chunksize,
                         exception_on_overflow=False
                     )
+                    print(audiodata)
                     self.hashfunc.update(audiodata)
                     source_updated = True
 
