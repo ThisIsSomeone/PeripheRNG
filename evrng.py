@@ -125,11 +125,12 @@ class EvRNG:
                     if self.videostream is not None:
                         self.videostream.release()
 
-    def getint64(self):
+    def getint64(self, verbose=True):
         self._raise_thread_error()
         if self.nstored <= 0:
-            print("Warning: No random numbers available")
-            return
+            if verbose:
+                print("Warning: No random numbers available")
+            return None
 
         num = self.rngbuffer[self.nstored - 1]
         self.rngbuffer[self.nstored - 1] = 0
@@ -155,7 +156,7 @@ class EvRNG:
                         self.chunksize,
                         exception_on_overflow=False
                     )
-                    print(audiodata)
+                    # print(audiodata)
                     self.hashfunc.update(audiodata)
                     source_updated = True
 

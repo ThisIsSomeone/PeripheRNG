@@ -464,6 +464,47 @@ def request_values(rng, count):
         flush=True
     )
 
+def write_nist_compatible(rng):
+    if rng is None:
+        print("Please init the RNG first")
+        return
+
+    count: int = -1
+    filename: str = "nistfile.bin"
+    while True:
+        try:
+            count = int(input("Number of values: ").strip())
+            if count <= 0:
+                raise ValueError
+            break
+        except ValueError:
+            print("Enter a positive integer.")
+
+    while True:
+        inputstr: str = input(f"File to write to (default {filename}): ").strip()
+        if (not inputstr) or len(filename.split(".")) == 2:
+            break
+        print("Invalid file name")
+
+    try:
+        outfile = open(filename, "wb")
+    except:
+        outfile = open(filename, "xb")
+
+    try:
+        i: int = 0
+        while i < count:
+            n = rng.getint64(verbose=False)
+            if n is not None:
+                if i % 1000 == 0:
+                    print(f"Written {i} random numbers")
+                outfile.write(n)
+                i += 1
+    finally:
+        outfile.close()
+
+
+
 def test(rng):
     if not running:
         rng = start(rng)
@@ -489,6 +530,7 @@ def main():
         "9": ("Save device config", lambda: save_config()),
         "10": ("Initialize from config file", lambda: init_from_file(rng)),
         "11": ("Toggle RNG output logging", lambda: toggle_output_log()),
+        "12": ("Create a NIST-compatible file", lambda: write_nist_compatible(rng))
     }
 
     try:
