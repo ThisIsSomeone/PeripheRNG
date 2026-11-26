@@ -4,7 +4,6 @@ import pyaudio
 
 
 DEFAULT_AUDIO_FORMAT = pyaudio.paInt32
-AUDIO_FORMAT_INT16 = pyaudio.paInt16
 
 
 def list_input_devices():

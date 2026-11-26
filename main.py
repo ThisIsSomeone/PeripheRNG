@@ -7,7 +7,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from audio import AUDIO_FORMAT_INT16, list_input_devices
+import cProfile
+from audio import list_input_devices
 from camera import detect_camera_indices
 from evrng import EvRNG
 
@@ -398,7 +399,7 @@ def init(rng, device_options=None, use_audio=True, use_video=True):
             flush=True
         )
         new_rng = EvRNG(buffer_size=1024,
-                        audio_format=AUDIO_FORMAT_INT16,
+                        # audio_format=AUDIO_FORMAT_INT16,
                         audio_samplerate=48000,
                         audio_device_index=device_options["audio_device_index"],
                         camera_index=device_options["camera_index"],
@@ -581,3 +582,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    # cProfile.run("main()")

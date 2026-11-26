@@ -2,11 +2,12 @@ import sys
 import hashlib
 import numpy as np
 import threading
+import cProfile
 
 from audio import DEFAULT_AUDIO_FORMAT, open_input_stream
 from camera import open_camera
 
-
+BLAKE2_BLOCK_SIZE = 256
 class EvRNG:
     def __init__(self,
                     audio_format = DEFAULT_AUDIO_FORMAT,
@@ -35,8 +36,7 @@ class EvRNG:
         self.use_audio = use_audio
         self.use_video = use_video
 
-        # self.chunksize = audio_samplerate // 10
-        self.chunksize = 256 # Fitting the block size for blake2b
+        self.audio_chunksize = BLAKE2_BLOCK_SIZE//32 # 32b being the audio format
         self.audio_interface = None
         self.audio_stream = None
         self.videostream = None
@@ -47,7 +47,7 @@ class EvRNG:
                 self.audio_interface, self.audio_stream = open_input_stream(
                     audio_format=audio_format,
                     sample_rate=audio_samplerate,
-                    frames_per_buffer=self.chunksize,
+                    frames_per_buffer=self.audio_chunksize,
                     device_index=audio_device_index
                 )
             if use_video:
