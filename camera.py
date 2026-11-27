@@ -11,6 +11,7 @@ class CameraInterface:
         self.camera: cv.VideoCapture = self._open_camera(camera_index)
 
         self.chunk_buffer: np.ndarray = np.zeros((1, 4))
+        self.orig_frame_size: tuple[int, int] = (0, 0) # only used for get_frame()
         self.nchunks_stored: int = 0
         self.frame_mean: int = 0
 
@@ -49,6 +50,7 @@ class CameraInterface:
             ret, frame = self.camera.read()
 
             if ret:
+                self.orig_frame_size = frame.shape()
                 self.chunk_buffer = frame.reshape((-1, 4))
                 self.nchunks_stored = np.shape(self.chunk_buffer)[0]
                 self.frame_mean = np.mean(frame.flatten())
@@ -61,6 +63,8 @@ class CameraInterface:
 
         return True, chunk
 
+    def get_frame(self) -> np.ndarray:
+        return self.chunk_buffer.reshape(self.orig_frame_size)
 
     def _log(self, message: str):
         print(message, file=sys.stderr, flush=True)
