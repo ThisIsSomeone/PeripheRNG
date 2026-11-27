@@ -29,6 +29,7 @@ class EvRNG:
         self.buffer_size: int = buffer_size
         self.data_ready: threading.Event = threading.Event()
         self.thread_error = None
+        self.buffer_lock: threading.Lock = threading.Lock()
 
         self.running: bool = False
         self.bgthread: threading.Thread | None = None
@@ -129,24 +130,26 @@ class EvRNG:
 
     def getint64(self, verbose: bool=True) -> np.int64 | None:
         self._raise_thread_error()
-        if self.nstored <= 0:
-            if verbose:
-                print("Warning: No random numbers available")
-            return None
+        with self.buffer_lock:
+            if self.nstored <= 0:
+                if verbose:
+                    print("Warning: No random numbers available")
+                return None
 
-        num: np.int64 = self.rngbuffer[self.nstored - 1]
-        self.rngbuffer[self.nstored - 1] = 0
+            num: np.int64 = self.rngbuffer[self.nstored - 1]
+            self.rngbuffer[self.nstored - 1] = 0
 
-        self.nstored -= 1
+            self.nstored -= 1
 
-        return num
+            return num
 
     def addtobuf(self, num: np.int64 ) -> None:
-        if self.nstored < self.buffer_size:
-            self.rngbuffer[self.nstored] = num
-            self.nstored += 1
-        else:
-            self.rngbuffer[-1] = num
+        with self.buffer_lock:
+            if self.nstored < self.buffer_size:
+                self.rngbuffer[self.nstored] = num
+                self.nstored += 1
+            else:
+                self.rngbuffer[-1] = num
 
 # Resetting hash:
 # Min entropies per bit:

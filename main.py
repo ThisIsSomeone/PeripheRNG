@@ -21,6 +21,7 @@ LOG_FIELDS = (
     "sequence",
     "value",
     "value_hex",
+    "value_bytes_hex",
     "bit_width",
     "ones_count",
     "process_cpu_percent_of_one_core",
@@ -68,6 +69,11 @@ def capture_log_fields():
         "python_version": PYTHON_VERSION,
     }
 
+def rng_value_bytes(value):
+    unsigned_value = int(value) & ((1 << 64) - 1)
+    return unsigned_value.to_bytes(8, byteorder="big", signed=False)
+
+
 def log_rng_value(value, source):
     global output_log_sequence, last_cpu_sample
 
@@ -77,19 +83,25 @@ def log_rng_value(value, source):
     wall_time = time.perf_counter()
     process_time = time.process_time()
     cpu_percent = ""
+
     if last_cpu_sample is not None:
         previous_wall_time, previous_process_time = last_cpu_sample
         elapsed = wall_time - previous_wall_time
+
         if elapsed > 0:
             cpu_percent = round(
                 (process_time - previous_process_time) / elapsed * 100,
                 2
             )
+
     last_cpu_sample = (wall_time, process_time)
 
     value = int(value)
-    unsigned_value = value & ((1 << 64) - 1)
+    value_bytes = rng_value_bytes(value)
+    unsigned_value = int.from_bytes(value_bytes, byteorder="big")
+
     output_log_sequence += 1
+
     output_log_writer.writerow({
         "timestamp": timestamp(),
         "event": "rng_value",
@@ -97,11 +109,13 @@ def log_rng_value(value, source):
         "sequence": output_log_sequence,
         "value": value,
         "value_hex": f"0x{unsigned_value:016x}",
+        "value_bytes_hex": value_bytes.hex(),
         "bit_width": 64,
         "ones_count": bin(unsigned_value).count("1"),
         "process_cpu_percent_of_one_core": cpu_percent,
         **capture_log_fields(),
     })
+
     output_log_file.flush()
 
 def log_capture_event(event):
@@ -455,10 +469,13 @@ def request_values(rng, count):
         rng = start(rng)
 
     print(f"Requesting {count} random values...", file=sys.stderr, flush=True)
+
     for index in range(count):
         value = get_next_value(rng)
+
         print(f"Value {index + 1}: {value}", flush=True)
         log_rng_value(value, "request")
+
     print(
         f"Received {count} requested values.",
         file=sys.stderr,
@@ -507,6 +524,10 @@ def write_nist_compatible(rng):
         filename = inputstr
         break
 
+    # Ensure capture is running
+    if not running:
+        rng = start(rng)
+
     # Create output file
     try:
         with open(filename, "wb") as outfile:
@@ -517,15 +538,24 @@ def write_nist_compatible(rng):
                 n = rng.getint64(verbose=False)
 
                 if n is None:
+                    if not rng.running:
+                        raise RuntimeError("Capture stopped before all requested values were generated")
+                    time.sleep(0.005)
                     continue
+
+                unsigned_n = int(n) & ((1 << 64) - 1)
 
                 # Write one unsigned 64-bit integer (8 bytes)
                 outfile.write(
-                    int(n).to_bytes(8, byteorder="big", signed=False)
+                    unsigned_n.to_bytes(8, byteorder="big", signed=False)
                 )
+
+                # Log the same value to the CSV output log
+                log_rng_value(unsigned_n, "nist")
+
                 i += 1
 
-    except (OSError, OverflowError, ValueError) as error:
+    except (OSError, OverflowError, ValueError, RuntimeError) as error:
         print(f"Error writing output file: {error}")
         return
 
@@ -535,7 +565,6 @@ def write_nist_compatible(rng):
         f"Generated and wrote {count} 64-bit values "
         f"({count * 8:,} bytes) in {elapsed:.2f} seconds."
     )
-
 
 def test(rng):
     if not running:
