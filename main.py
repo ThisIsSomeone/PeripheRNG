@@ -465,50 +465,76 @@ def request_values(rng, count):
         flush=True
     )
 
+
 def write_nist_compatible(rng):
     if rng is None:
         print("Please init the RNG first")
         return
 
-    count: int = 1000000
-    filename: str = "nistfile.bin"
+    count = 1_000_000
+    filename = "nistfile.bin"
+
+    # Get number of values
     while True:
         try:
-            in_count:str = input(f"Number of values (default {count}): ").strip()
-            if len(in_count) != 0:
+            in_count = input(
+                f"Number of values (default {count}): "
+            ).strip()
+
+            if in_count:
                 count = int(in_count)
 
             if count <= 0:
                 raise ValueError
+
             break
         except ValueError:
             print("Enter a positive integer.")
 
+    # Get output filename
     while True:
-        inputstr: str = input(f"File to write to (default {filename}): ").strip()
-        if (not inputstr) or len(filename.split(".")) == 2:
+        inputstr = input(
+            f"File to write to (default {filename}): "
+        ).strip()
+
+        if not inputstr:
             break
-        print("Invalid file name")
 
-    try:
-        outfile = open(filename, "wb")
-    except:
-        outfile = open(filename, "xb")
+        if Path(inputstr).name in ("", ".", ".."):
+            print("Invalid file name.")
+            continue
 
-    timestart: float = time.time()
+        filename = inputstr
+        break
+
+    # Create output file
     try:
-        i: int = 0
-        while i < count:
-            n = rng.getint64(verbose=False)
-            if n is not None:
-                # if i % 10000 == 0:
-                #     print(f"Written {i} random numbers")
-                outfile.write(n)
+        with open(filename, "wb") as outfile:
+            start_time = time.time()
+
+            i = 0
+            while i < count:
+                n = rng.getint64(verbose=False)
+
+                if n is None:
+                    continue
+
+                # Write one unsigned 64-bit integer (8 bytes)
+                outfile.write(
+                    int(n).to_bytes(8, byteorder="big", signed=False)
+                )
                 i += 1
-    finally:
-        outfile.close()
-    print(f"Generated and wrote {count} random numbers in {time.time() - timestart}")
 
+    except (OSError, OverflowError, ValueError) as error:
+        print(f"Error writing output file: {error}")
+        return
+
+    elapsed = time.time() - start_time
+
+    print(
+        f"Generated and wrote {count} 64-bit values "
+        f"({count * 8:,} bytes) in {elapsed:.2f} seconds."
+    )
 
 
 def test(rng):
