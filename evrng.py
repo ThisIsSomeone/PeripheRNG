@@ -5,7 +5,8 @@ import threading
 import cProfile
 
 from audio import DEFAULT_AUDIO_FORMAT, open_input_stream
-from camera import open_camera
+# from camera import open_camera
+from camera import CameraInterface
 
 BLAKE2_BLOCK_SIZE = 256
 class EvRNG:
@@ -51,7 +52,8 @@ class EvRNG:
                     device_index=audio_device_index
                 )
             if use_video:
-                self.videostream = open_camera(camera_index, timeout=10)
+                # self.videostream = open_camera(camera_index, timeout=10)
+                self.videostream = CameraInterface(camera_index, timeout=10)
         except Exception:
             try:
                 if self.audio_stream is not None:
@@ -147,55 +149,55 @@ class EvRNG:
             self.rngbuffer[-1] = num
 
     def threadfunc(self):
-        try:
-            camera_capture_warning_shown = False
-            while self.running:
-                source_updated = False
-                if self.use_audio:
-                    audiodata = self.audio_stream.read(
-                        self.chunksize,
-                        exception_on_overflow=False
-                    )
-                    # print(audiodata)
-                    self.hashfunc.update(audiodata)
+        # try:
+        camera_capture_warning_shown = False
+        while self.running:
+            source_updated = False
+            if self.use_audio:
+                audiodata = self.audio_stream.read(
+                    self.audio_chunksize,
+                    exception_on_overflow=False
+                )
+                # print(audiodata)
+                self.hashfunc.update(audiodata)
+                source_updated = True
+
+            if self.use_video:
+                ret, frame = self.videostream.read()
+                if ret:
+                    self.hashfunc.update(frame.tobytes())
                     source_updated = True
+                elif not camera_capture_warning_shown:
+                    message = (
+                        "Camera frame capture failed; continuing with audio."
+                        if self.use_audio
+                        else "Camera frame capture failed in video-only mode."
+                    )
+                    print(message, file=sys.stderr, flush=True)
+                    camera_capture_warning_shown = True
+                # if not ret and not self.use_audio:
+                #     raise RuntimeError(
+                #         "Camera frame capture failed in video-only mode"
+                #     )
 
-                if self.use_video:
-                    ret, frame = self.videostream.read()
-                    if ret:
-                        self.hashfunc.update(frame.tobytes())
-                        source_updated = True
-                    elif not camera_capture_warning_shown:
-                        message = (
-                            "Camera frame capture failed; continuing with audio."
-                            if self.use_audio
-                            else "Camera frame capture failed in video-only mode."
-                        )
-                        print(message, file=sys.stderr, flush=True)
-                        camera_capture_warning_shown = True
-                    if not ret and not self.use_audio:
-                        raise RuntimeError(
-                            "Camera frame capture failed in video-only mode"
-                        )
+            if not source_updated:
+                continue
 
-                if not source_updated:
-                    continue
+            hashdata = np.frombuffer(self.hashfunc.digest(), dtype=np.int64)
 
-                hashdata = np.frombuffer(self.hashfunc.digest(), dtype=np.int64)
+            for i in hashdata:
+                self.addtobuf(i)
 
-                for i in hashdata:
-                    self.addtobuf(i)
-
-                self.data_ready.set()
-        except Exception as error:
-            self.thread_error = error
-            self.running = False
             self.data_ready.set()
-            print(
-                f"Capture worker failed: {type(error).__name__}: {error}",
-                file=sys.stderr,
-                flush=True
-            )
+        # except Exception as error:
+        #     self.thread_error = error
+        #     self.running = False
+        #     self.data_ready.set()
+        #     print(
+        #         f"Capture worker failed: {type(error).__name__}: {error}",
+        #         file=sys.stderr,
+        #         flush=True
+        #     )
 
     def _raise_thread_error(self):
         if self.thread_error is not None:
