@@ -6,7 +6,7 @@ import cProfile
 
 from audio import DEFAULT_AUDIO_FORMAT, open_input_stream
 # from camera import open_camera
-from camera import CameraInterface
+from camera2 import CameraInterface
 
 BLAKE2_BLOCK_SIZE = 256
 class EvRNG:
@@ -41,7 +41,6 @@ class EvRNG:
         self.audio_interface = None
         self.audio_stream = None
         self.videostream: CameraInterface | None = None
-        self.hashfunc: hashlib.blake2b = hashlib.blake2b()
 
         try:
             if use_audio:
@@ -53,7 +52,7 @@ class EvRNG:
                 )
             if use_video:
                 # self.videostream = open_camera(camera_index, timeout=10)
-                self.videostream = CameraInterface(camera_index, timeout=10)
+                self.videostream = CameraInterface(camera_index)
         except Exception:
             try:
                 if self.audio_stream is not None:
@@ -149,17 +148,27 @@ class EvRNG:
         else:
             self.rngbuffer[-1] = num
 
+# Resetting hash:
+# Min entropies per bit:
+# - Both:    0.9934
+# - Audio:   0.9933
+# - Video:   0.9938
+# - np.rand: 0.9915
+# - np.zero: 0.3749
+
     def threadfunc(self) -> None:
         try:
             camera_capture_warning_shown: bool = False
+            hashfunc = hashlib.blake2b()
             while self.running:
                 source_updated: bool = False
+
                 if self.use_audio and self.audio_stream is not None:
                     audiodata: bytes = self.audio_stream.read(
                         self.audio_chunksize,
                         exception_on_overflow=False
                     )
-                    self.hashfunc.update(audiodata)
+                    hashfunc.update(audiodata)
                     source_updated = True
 
                 if self.use_video and self.videostream is not None:
@@ -167,7 +176,7 @@ class EvRNG:
                     chunk: np.ndarray
                     ret, chunk = self.videostream.read()
                     if ret:
-                        self.hashfunc.update(chunk.tobytes())
+                        hashfunc.update(chunk.tobytes())
                         source_updated = True
                     elif not camera_capture_warning_shown:
                         message: str = (
@@ -177,15 +186,15 @@ class EvRNG:
                         )
                         print(message, file=sys.stderr, flush=True)
                         camera_capture_warning_shown = True
-                    # if not ret and not self.use_audio:
-                    #     raise RuntimeError(
-                    #         "Camera frame capture failed in video-only mode"
-                    #     )
+                    if not ret and not self.use_audio:
+                        raise RuntimeError(
+                            "Camera frame capture failed in video-only mode"
+                        )
 
                 if not source_updated:
                     continue
 
-                hashdata: np.ndarray = np.frombuffer(self.hashfunc.digest(), dtype=np.int64)
+                hashdata: np.ndarray = np.frombuffer(hashfunc.digest(), dtype=np.int64)
 
                 for i in hashdata:
                     self.addtobuf(i)

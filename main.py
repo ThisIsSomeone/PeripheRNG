@@ -470,11 +470,14 @@ def write_nist_compatible(rng):
         print("Please init the RNG first")
         return
 
-    count: int = -1
+    count: int = 1000000
     filename: str = "nistfile.bin"
     while True:
         try:
-            count = int(input("Number of values: ").strip())
+            in_count:str = input(f"Number of values (default {count}): ").strip()
+            if len(in_count) != 0:
+                count = int(in_count)
+
             if count <= 0:
                 raise ValueError
             break
@@ -492,17 +495,19 @@ def write_nist_compatible(rng):
     except:
         outfile = open(filename, "xb")
 
+    timestart: float = time.time()
     try:
         i: int = 0
         while i < count:
             n = rng.getint64(verbose=False)
             if n is not None:
-                if i % 1000 == 0:
-                    print(f"Written {i} random numbers")
+                # if i % 10000 == 0:
+                #     print(f"Written {i} random numbers")
                 outfile.write(n)
                 i += 1
     finally:
         outfile.close()
+    print(f"Generated and wrote {count} random numbers in {time.time() - timestart}")
 
 
 

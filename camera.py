@@ -6,6 +6,71 @@ import cv2 as cv
 import numpy as np
 
 class CameraInterface:
+    def __init__(self, camera_index: int):
+        # _open_camera() has to return the VideoCapture object instead of assigning it to self.camera itself. for... some reason but it only works this way
+        self.camera: cv.VideoCapture = self._open_camera(camera_index)
+
+        self.chunk_buffer: np.ndarray = np.zeros((1, 4))
+        self.nchunks_stored: int = 0
+        self.frame_mean: int = 0
+
+    def _open_camera(self, camera_index: int, timeout: int=10) -> cv.VideoCapture:
+        backend, backend_name = self._get_camera_backend()
+        try:
+            camera: cv.VideoCapture = cv.VideoCapture(camera_index, backend)
+            self._log(f"Opened camera on index {camera_index} with backend {backend_name}")
+            return camera
+        except:
+            raise RuntimeError(
+                f"Could not open camera at index {camera_index}. "
+                "Check camera permissions, close apps using the camera, "
+                "or try another camera index."
+            )
+
+    def _get_camera_backend(self) -> tuple[int, str]:
+        system: str = platform.system()
+        if system == "Windows":
+            return cv.CAP_DSHOW, "DirectShow"
+        if system == "Linux":
+            return cv.CAP_V4L2, "Video4Linux"
+
+        raise RuntimeError(
+            f"Camera capture is not configured for this operating system: {system}"
+        )
+
+    def release(self):
+        if self.camera is not None:
+            self.camera.release()
+
+    def read(self) -> tuple[bool, np.ndarray]:
+        if self.nchunks_stored <= 0:
+            frame: np.ndarray
+            ret: int
+            ret, frame = self.camera.read()
+
+            if ret:
+                self.chunk_buffer = frame.reshape((-1, 4))
+                self.nchunks_stored = np.shape(self.chunk_buffer)[0]
+                self.frame_mean = np.mean(frame.flatten())
+            else:
+                return False, np.zeros(4)
+
+        self.nchunks_stored -= 1
+        chunk = self.chunk_buffer[self.nchunks_stored]
+        chunk = chunk - self.frame_mean
+
+        return True, chunk
+
+
+    def _log(self, message: str):
+        print(message, file=sys.stderr, flush=True)
+
+
+"""
+vvv OLD FUNCTIONS BELOW, PROBABLY USEFUL FOR LATER BUT CURRENTLY UNUSED vvv
+"""
+
+class CameraInterface_old:
     def __init__(self, camera_index, framebuffer_size:int = 128, timeout = 0):
         # _open_camera() has to return the VideoCapture object instead of assigning it to self.camera itself. for... some reason but it only works this way
         self.camera: cv.VideoCapture = self._open_camera(camera_index)
@@ -38,7 +103,7 @@ class CameraInterface:
 
             framebytes: np.ndarray = frame.flatten().astype(dtype=np.int64)
             nnew_chunks: int = np.size(framebytes)
-            np.random.shuffle(framebytes)
+            # np.random.shuffle(framebytes)
 
             if space_left - nnew_chunks > 0:
                 np.insert(self.chunk_buffer, self.nchunks_stored*4, framebytes)
@@ -91,10 +156,6 @@ class CameraInterface:
     def _log(self, message: str):
         print(message, file=sys.stderr, flush=True)
 
-
-"""
-vvv OLD FUNCTIONS BELOW, PROBABLY USEFUL FOR LATER BUT CURRENTLY UNUSED vvv
-"""
 
 def _get_camera_backend():
     system = platform.system()
