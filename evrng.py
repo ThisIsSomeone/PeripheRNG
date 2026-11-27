@@ -11,37 +11,37 @@ from camera import CameraInterface
 BLAKE2_BLOCK_SIZE = 256
 class EvRNG:
     def __init__(self,
-                    audio_format = DEFAULT_AUDIO_FORMAT,
-                    audio_samplerate = 48000,
-                    buffer_size = 1024,
-                    audio_device_index = None,
-                    camera_index = 0,
-                    use_audio = True,
-                    use_video = True
+                    audio_format: int = DEFAULT_AUDIO_FORMAT,
+                    audio_samplerate: int = 48000,
+                    buffer_size: int = 1024,
+                    audio_device_index: int | None = None,
+                    camera_index: int = 0,
+                    use_audio: bool = True,
+                    use_video: bool = True
         ):
         if not isinstance(use_audio, bool) or not isinstance(use_video, bool):
             raise ValueError("Capture source selections must be booleans")
         if not use_audio and not use_video:
             raise ValueError("At least one capture source must be enabled")
 
-        self.rngbuffer = np.zeros(buffer_size, dtype=np.int64)
-        self.nstored = 0
-        self.buffer_size = buffer_size
-        self.data_ready = threading.Event()
+        self.rngbuffer: np.ndarray = np.zeros(buffer_size, dtype=np.int64)
+        self.nstored: int = 0
+        self.buffer_size: int = buffer_size
+        self.data_ready: threading.Event = threading.Event()
         self.thread_error = None
 
-        self.running = False
-        self.bgthread = None
-        self.audio_enabled = use_audio
-        self.video_enabled = use_video
-        self.use_audio = use_audio
-        self.use_video = use_video
+        self.running: bool = False
+        self.bgthread: threading.Thread | None = None
+        self.audio_enabled: bool = use_audio
+        self.video_enabled: bool = use_video
+        self.use_audio: bool = use_audio
+        self.use_video: bool = use_video
 
-        self.audio_chunksize = BLAKE2_BLOCK_SIZE//32 # 32b being the audio format
+        self.audio_chunksize: int = BLAKE2_BLOCK_SIZE//32 # 32b being the audio format
         self.audio_interface = None
         self.audio_stream = None
-        self.videostream = None
-        self.hashfunc = hashlib.blake2b()
+        self.videostream: CameraInterface | None = None
+        self.hashfunc: hashlib.blake2b = hashlib.blake2b()
 
         try:
             if use_audio:
@@ -67,7 +67,7 @@ class EvRNG:
                         self.videostream.release()
             raise
 
-    def start(self, use_audio=None, use_video=None):
+    def start(self, use_audio=None, use_video=None) -> None:
         if self.running:
             raise RuntimeError("Capture is already running")
         if self.bgthread is not None and self.bgthread.is_alive():
@@ -95,6 +95,7 @@ class EvRNG:
         self.bgthread.start()
 
         if not self.data_ready.wait(timeout=10):
+            sources: str
             if use_audio and use_video:
                 sources = "audio and video"
             elif use_audio:
@@ -107,12 +108,12 @@ class EvRNG:
             )
         self._raise_thread_error()
 
-    def stop(self):
+    def stop(self) -> None:
         self.running = False
         if self.bgthread is not None and self.bgthread.ident is not None:
             self.bgthread.join()
 
-    def free(self):
+    def free(self) -> None:
         try:
             self.stop()
         finally:
@@ -127,78 +128,79 @@ class EvRNG:
                     if self.videostream is not None:
                         self.videostream.release()
 
-    def getint64(self, verbose=True):
+    def getint64(self, verbose: bool=True) -> np.int64 | None:
         self._raise_thread_error()
         if self.nstored <= 0:
             if verbose:
                 print("Warning: No random numbers available")
             return None
 
-        num = self.rngbuffer[self.nstored - 1]
+        num: np.int64 = self.rngbuffer[self.nstored - 1]
         self.rngbuffer[self.nstored - 1] = 0
 
         self.nstored -= 1
 
         return num
 
-    def addtobuf(self, num):
+    def addtobuf(self, num: np.int64 ) -> None:
         if self.nstored < self.buffer_size:
             self.rngbuffer[self.nstored] = num
             self.nstored += 1
         else:
             self.rngbuffer[-1] = num
 
-    def threadfunc(self):
-        # try:
-        camera_capture_warning_shown = False
-        while self.running:
-            source_updated = False
-            if self.use_audio:
-                audiodata = self.audio_stream.read(
-                    self.audio_chunksize,
-                    exception_on_overflow=False
-                )
-                # print(audiodata)
-                self.hashfunc.update(audiodata)
-                source_updated = True
-
-            if self.use_video:
-                ret, frame = self.videostream.read()
-                if ret:
-                    self.hashfunc.update(frame.tobytes())
-                    source_updated = True
-                elif not camera_capture_warning_shown:
-                    message = (
-                        "Camera frame capture failed; continuing with audio."
-                        if self.use_audio
-                        else "Camera frame capture failed in video-only mode."
+    def threadfunc(self) -> None:
+        try:
+            camera_capture_warning_shown: bool = False
+            while self.running:
+                source_updated: bool = False
+                if self.use_audio and self.audio_stream is not None:
+                    audiodata: bytes = self.audio_stream.read(
+                        self.audio_chunksize,
+                        exception_on_overflow=False
                     )
-                    print(message, file=sys.stderr, flush=True)
-                    camera_capture_warning_shown = True
-                # if not ret and not self.use_audio:
-                #     raise RuntimeError(
-                #         "Camera frame capture failed in video-only mode"
-                #     )
+                    self.hashfunc.update(audiodata)
+                    source_updated = True
 
-            if not source_updated:
-                continue
+                if self.use_video and self.videostream is not None:
+                    ret: bool
+                    chunk: np.ndarray
+                    ret, chunk = self.videostream.read()
+                    if ret:
+                        self.hashfunc.update(chunk.tobytes())
+                        source_updated = True
+                    elif not camera_capture_warning_shown:
+                        message: str = (
+                            "Camera frame capture failed; continuing with audio."
+                            if self.use_audio
+                            else "Camera frame capture failed in video-only mode."
+                        )
+                        print(message, file=sys.stderr, flush=True)
+                        camera_capture_warning_shown = True
+                    # if not ret and not self.use_audio:
+                    #     raise RuntimeError(
+                    #         "Camera frame capture failed in video-only mode"
+                    #     )
 
-            hashdata = np.frombuffer(self.hashfunc.digest(), dtype=np.int64)
+                if not source_updated:
+                    continue
 
-            for i in hashdata:
-                self.addtobuf(i)
+                hashdata: np.ndarray = np.frombuffer(self.hashfunc.digest(), dtype=np.int64)
 
+                for i in hashdata:
+                    self.addtobuf(i)
+
+                self.data_ready.set()
+        except Exception as error:
+            self.thread_error = error
+            self.running = False
             self.data_ready.set()
-        # except Exception as error:
-        #     self.thread_error = error
-        #     self.running = False
-        #     self.data_ready.set()
-        #     print(
-        #         f"Capture worker failed: {type(error).__name__}: {error}",
-        #         file=sys.stderr,
-        #         flush=True
-        #     )
+            print(
+                f"Capture worker failed: {type(error).__name__}: {error}",
+                file=sys.stderr,
+                flush=True
+            )
 
-    def _raise_thread_error(self):
+    def _raise_thread_error(self) -> None:
         if self.thread_error is not None:
             raise RuntimeError("The audio/video capture thread failed") from self.thread_error

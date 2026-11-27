@@ -81,11 +81,12 @@ class CameraInterface:
         if self.camera is not None:
             self.camera.release()
 
-    def read(self):
-        if self.nchunks_stored > 0:
-            return True, self.chunk_buffer[self.nchunks_stored]
+    def read(self) -> tuple[bool, np.ndarray]:
+        if self.nchunks_stored > 3:
+            return True, self.chunk_buffer[self.nchunks_stored:
+                                           self.nchunks_stored+4]
         else:
-            return False, None
+            return False, np.array([0, 0, 0, 0])
 
     def _log(self, message: str):
         print(message, file=sys.stderr, flush=True)

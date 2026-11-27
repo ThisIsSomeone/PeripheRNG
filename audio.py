@@ -3,13 +3,13 @@ import sys
 import pyaudio
 
 
-DEFAULT_AUDIO_FORMAT = pyaudio.paInt32
+DEFAULT_AUDIO_FORMAT: int = pyaudio.paInt32
 
 
-def list_input_devices():
-    audio = pyaudio.PyAudio()
+def list_input_devices() -> list[tuple[int, str]]:
+    audio: pyaudio.PyAudio = pyaudio.PyAudio()
     try:
-        devices = []
+        devices: list[tuple[int, str]] = []
         for index in range(audio.get_device_count()):
             info = audio.get_device_info_by_index(index)
             if info["maxInputChannels"] > 0:
@@ -19,15 +19,16 @@ def list_input_devices():
         audio.terminate()
 
 
-def open_input_stream(audio_format, sample_rate, frames_per_buffer,
-                      device_index=None):
+def open_input_stream(audio_format: int, sample_rate: int, frames_per_buffer: int,
+                      device_index: int | None = None
+                     ) -> tuple[pyaudio.PyAudio, pyaudio.Stream]:
     print(
         f"Opening audio input at {sample_rate} Hz...",
         file=sys.stderr,
         flush=True
     )
-    audio = pyaudio.PyAudio()
-    options = {
+    audio: pyaudio.PyAudio = pyaudio.PyAudio()
+    options: dict[str, int | bool] = {
         "format": audio_format,
         "channels": 1,
         "rate": sample_rate,
@@ -39,7 +40,7 @@ def open_input_stream(audio_format, sample_rate, frames_per_buffer,
         options["input_device_index"] = device_index
 
     try:
-        stream = audio.open(**options)
+        stream: pyaudio.Stream = audio.open(**options)
     except Exception:
         audio.terminate()
         raise
