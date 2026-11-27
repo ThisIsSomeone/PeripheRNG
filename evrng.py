@@ -6,7 +6,7 @@ import cProfile
 
 from audio import DEFAULT_AUDIO_FORMAT, open_input_stream
 # from camera import open_camera
-from camera2 import CameraInterface
+from camera import CameraInterface
 
 BLAKE2_BLOCK_SIZE = 256
 class EvRNG:

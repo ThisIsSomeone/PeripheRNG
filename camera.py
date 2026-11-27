@@ -50,7 +50,7 @@ class CameraInterface:
             ret, frame = self.camera.read()
 
             if ret:
-                self.orig_frame_size = frame.shape()
+                self.orig_frame_size = frame.shape
                 self.chunk_buffer = frame.reshape((-1, 4))
                 self.nchunks_stored = np.shape(self.chunk_buffer)[0]
                 self.frame_mean = np.mean(frame.flatten())
