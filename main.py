@@ -48,6 +48,10 @@ output_log_writer = None
 output_log_path = None
 output_log_sequence = 0
 last_cpu_sample = None
+output_log_sequence = 0
+last_cpu_sample = None
+CPU_SAMPLE_INTERVAL_SEC = 0.25
+last_cpu_percent = ""
 
 def timestamp():
     return datetime.now().astimezone().isoformat(timespec="milliseconds")
@@ -75,26 +79,30 @@ def rng_value_bytes(value):
 
 
 def log_rng_value(value, source):
-    global output_log_sequence, last_cpu_sample
+    global output_log_sequence, last_cpu_sample, last_cpu_percent
 
     if output_log_writer is None:
         return
 
     wall_time = time.perf_counter()
     process_time = time.process_time()
-    cpu_percent = ""
 
-    if last_cpu_sample is not None:
+    if last_cpu_sample is None:
+        last_cpu_sample = (wall_time, process_time)
+        cpu_percent = ""
+    else:
         previous_wall_time, previous_process_time = last_cpu_sample
         elapsed = wall_time - previous_wall_time
 
-        if elapsed > 0:
+        if elapsed >= CPU_SAMPLE_INTERVAL_SEC:
             cpu_percent = round(
                 (process_time - previous_process_time) / elapsed * 100,
                 2
             )
-
-    last_cpu_sample = (wall_time, process_time)
+            last_cpu_sample = (wall_time, process_time)
+            last_cpu_percent = cpu_percent
+        else:
+            cpu_percent = last_cpu_percent
 
     value = int(value)
     value_bytes = rng_value_bytes(value)
@@ -119,7 +127,7 @@ def log_rng_value(value, source):
     output_log_file.flush()
 
 def log_capture_event(event):
-    global last_cpu_sample
+    global last_cpu_sample, last_cpu_percent
 
     if output_log_writer is None:
         return
@@ -133,11 +141,13 @@ def log_capture_event(event):
 
     if event in ("capture_started", "capture_active"):
         last_cpu_sample = (time.perf_counter(), time.process_time())
+        last_cpu_percent = ""
     elif event == "capture_stopped":
         last_cpu_sample = None
+        last_cpu_percent = ""
 
 def close_output_log():
-    global output_log_file, output_log_writer, output_log_path, last_cpu_sample
+    global output_log_file, output_log_writer, output_log_path, last_cpu_sample, last_cpu_percent
 
     if output_log_file is None:
         return
@@ -151,10 +161,11 @@ def close_output_log():
             output_log_writer = None
             output_log_path = None
             last_cpu_sample = None
+            last_cpu_percent = ""
 
 def toggle_output_log():
     global output_log_file, output_log_writer, output_log_path
-    global output_log_sequence, last_cpu_sample
+    global output_log_sequence, last_cpu_sample, last_cpu_percent
 
     if output_log_file is not None:
         path = output_log_path
@@ -179,6 +190,7 @@ def toggle_output_log():
     output_log_path = path
     output_log_sequence = 0
     last_cpu_sample = None
+    last_cpu_percent = ""
     if running:
         log_capture_event("capture_active")
     print(f"RNG output log: {path}")
