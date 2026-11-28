@@ -151,14 +151,6 @@ class EvRNG:
             else:
                 self.rngbuffer[-1] = num
 
-# Resetting hash:
-# Min entropies per bit:
-# - Both:    0.9934
-# - Audio:   0.9933
-# - Video:   0.9938
-# - np.rand: 0.9915
-# - np.zero: 0.3749
-
     def threadfunc(self) -> None:
         try:
             camera_capture_warning_shown: bool = False
@@ -167,11 +159,14 @@ class EvRNG:
                 source_updated: bool = False
 
                 if self.use_audio and self.audio_stream is not None:
-                    audiodata: bytes = self.audio_stream.read(
+                    audiodata: np.ndarray = np.frombuffer(self.audio_stream.read(
                         self.audio_chunksize,
                         exception_on_overflow=False
-                    )
-                    hashfunc.update(audiodata)
+                    ), np.int64)
+
+                    data: np.ndarray = audiodata - np.mean(audiodata)
+
+                    hashfunc.update(data.tobytes())
                     source_updated = True
 
                 if self.use_video and self.videostream is not None:
