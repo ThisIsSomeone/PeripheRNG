@@ -1,0 +1,3 @@
+Pyaudio
+opencv-python
+pandas # for logger extractor
