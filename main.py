@@ -4,6 +4,7 @@ import os
 import platform
 import sys
 import time
+import psutil
 from datetime import datetime
 from pathlib import Path
 
@@ -25,6 +26,7 @@ LOG_FIELDS = (
     "bit_width",
     "ones_count",
     "process_cpu_percent_of_one_core",
+    "process_memory_rss_bytes",
     "logical_cpu_count",
     "audio_used",
     "video_used",
@@ -52,6 +54,7 @@ output_log_sequence = 0
 last_cpu_sample = None
 CPU_SAMPLE_INTERVAL_SEC = 0.25
 last_cpu_percent = ""
+process = psutil.Process(os.getpid())
 
 def timestamp():
     return datetime.now().astimezone().isoformat(timespec="milliseconds")
@@ -121,6 +124,7 @@ def log_rng_value(value, source):
         "bit_width": 64,
         "ones_count": bin(unsigned_value).count("1"),
         "process_cpu_percent_of_one_core": cpu_percent,
+        "process_memory_rss_bytes": process.memory_info().rss,
         **capture_log_fields(),
     })
 
@@ -135,6 +139,7 @@ def log_capture_event(event):
         "timestamp": timestamp(),
         "event": event,
         "source": "capture",
+        "process_memory_rss_bytes": process.memory_info().rss,
         **capture_log_fields(),
     })
     output_log_file.flush()
