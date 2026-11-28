@@ -47,10 +47,19 @@ class CameraInterface:
 
     def release(self):
         if self.camera is not None:
-            self.camera.release()
+            try:
+                self.camera.release()
+            except KeyboardInterrupt:
+                self._log("Interrupted while releasing camera; continuing shutdown.")
+            finally:
+                self.camera = None
 
     def read(self) -> tuple[bool, np.ndarray]:
         if self.nchunks_stored <= 0:
+
+            if self.camera is None:
+                return False, np.zeros(4)
+
             frame: np.ndarray
             ret: int
             ret, frame = self.camera.read()
@@ -80,106 +89,18 @@ class CameraInterface:
         print(message, file=sys.stderr, flush=True)
 
     def raw_frame_changed(self) -> bool | None:
-        """True if a new frame arrived and differs, False if stuck/no new frame, None on first poll."""
+        """True if a new frame differs, False if a new frame has identical bytes, None if no new frame yet."""
         with self._raw_lock:
             cur, cur_count = self._latest_frame, self._frame_count
             prev, prev_count = self._prev_frame, self._prev_frame_count
-            self._prev_frame, self._prev_frame_count = cur, cur_count
+            if cur_count > prev_count:
+                self._prev_frame, self._prev_frame_count = cur, cur_count
 
         if cur is None or prev is None or prev_count == 0:
             return None
-        return cur_count > prev_count and cur != prev
-
-
-"""
-vvv OLD FUNCTIONS BELOW, PROBABLY USEFUL FOR LATER BUT CURRENTLY UNUSED vvv
-"""
-
-class CameraInterface_old:
-    def __init__(self, camera_index, framebuffer_size:int = 128, timeout = 0):
-        # _open_camera() has to return the VideoCapture object instead of assigning it to self.camera itself. for... some reason but it only works this way
-        self.camera: cv.VideoCapture = self._open_camera(camera_index)
-
-        self.chunk_buffer: np.ndarray = np.zeros(framebuffer_size * 4, dtype=np.int64)
-        self.max_chunks_stored: int = framebuffer_size
-        self.nchunks_stored: int = 0
-
-        self.thread_running: threading.Event = threading.Event()
-        self.thread_stopped_successfully: threading.Event = threading.Event()
-        self.thread_stopped_successfully.clear()
-        self.thread_running.set()
-
-        self.thread:threading.Thread = threading.Thread(target=self._capture_thread_func)
-        self.thread.start()
-
-    def _capture_thread_func(self) -> None:
-        ret: bool = False
-        frame: np.ndarray | None = None
-
-        while self.thread_running.is_set():
-            space_left: int = self.max_chunks_stored - self.nchunks_stored
-            if space_left <= 0 or not self.camera.isOpened():
-                continue
-
-            ret, frame = self.camera.read()
-            if not ret:
-                self._log("Failed to capture frame")
-                continue
-
-            framebytes: np.ndarray = frame.flatten().astype(dtype=np.int64)
-            nnew_chunks: int = np.size(framebytes)
-            # np.random.shuffle(framebytes)
-
-            if space_left - nnew_chunks > 0:
-                np.insert(self.chunk_buffer, self.nchunks_stored*4, framebytes)
-                self.nchunks_stored += nnew_chunks
-            else: # some space left, but not enough to fit a full frame worth of chunks
-                np.insert(self.chunk_buffer, self.nchunks_stored*4, framebytes[:(space_left*4) + 1])
-                self.nchunks_stored = self.max_chunks_stored
-
-        self.thread_stopped_successfully.set()
-
-
-    def _open_camera(self, camera_index: int, timeout: int=10) -> cv.VideoCapture:
-        backend, backend_name = self._get_camera_backend()
-        try:
-            camera: cv.VideoCapture = cv.VideoCapture(camera_index, backend)
-            self._log(f"Opened camera on index {camera_index} with backend {backend_name}")
-            return camera
-        except:
-            raise RuntimeError(
-                f"Could not open camera at index {camera_index}. "
-                "Check camera permissions, close apps using the camera, "
-                "or try another camera index."
-            )
-
-    def _get_camera_backend(self) -> tuple[int, str]:
-        system: str = platform.system()
-        if system == "Windows":
-            return cv.CAP_DSHOW, "DirectShow"
-        if system == "Linux":
-            return cv.CAP_V4L2, "Video4Linux"
-
-        raise RuntimeError(
-            f"Camera capture is not configured for this operating system: {system}"
-        )
-
-    def release(self):
-        self.thread_running.clear()
-        self.thread_stopped_successfully.wait()
-
-        if self.camera is not None:
-            self.camera.release()
-
-    def read(self) -> tuple[bool, np.ndarray]:
-        if self.nchunks_stored > 3:
-            return True, self.chunk_buffer[self.nchunks_stored:
-                                           self.nchunks_stored+4]
-        else:
-            return False, np.array([0, 0, 0, 0])
-
-    def _log(self, message: str):
-        print(message, file=sys.stderr, flush=True)
+        if cur_count <= prev_count:
+            return None
+        return cur != prev
 
 
 def _get_camera_backend():
