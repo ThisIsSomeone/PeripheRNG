@@ -115,7 +115,7 @@ def _get_camera_backend():
     )
 
 
-def detect_camera_indices(max_index=5, timeout=2):
+def detect_camera_indices(max_index=10, timeout=2):
     detected = []
     for index in range(max_index):
         try:

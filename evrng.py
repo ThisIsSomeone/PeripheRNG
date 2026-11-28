@@ -176,7 +176,7 @@ class EvRNG:
                         exception_on_overflow=False
                     ), np.int64)
 
-                    self.audio_poll.record(audiodata)
+                    self.audio_poll.record(audiodata.tobytes())
 
                     data: np.ndarray = audiodata - np.mean(audiodata)
 
