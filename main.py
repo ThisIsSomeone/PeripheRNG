@@ -5,6 +5,7 @@ import platform
 import sys
 import time
 import psutil
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -55,6 +56,82 @@ last_cpu_sample = None
 CPU_SAMPLE_INTERVAL_SEC = 0.25
 last_cpu_percent = ""
 process = psutil.Process(os.getpid())
+STALL_THRESHOLD = 3
+POLL_INTERVAL = 1.0
+
+class SourceHealthWatcher:
+    def __init__(self, threshold: int = STALL_THRESHOLD) -> None:
+        self.threshold = threshold
+        self._lock = threading.Lock()
+        self.streaks = {"audio": 0, "video": 0}
+        self.reported = {"audio": False, "video": False}
+
+    def reset(self) -> None:
+        with self._lock:
+            self.streaks = {"audio": 0, "video": 0}
+            self.reported = {"audio": False, "video": False}
+
+    def _update_source(self, source: str, state: bool | None) -> None:
+        # state is True (ok), False (unchanged/no new sample), or None (baseline set)
+        if state is None:
+            return
+        if state:
+            if self.reported[source]:
+                print(
+                    f"[INFO] {source.capitalize()} raw bytes changing again (recovered).",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            self.streaks[source] = 0
+            self.reported[source] = False
+            return
+
+        self.streaks[source] += 1
+        if self.streaks[source] >= self.threshold and not self.reported[source]:
+            self.reported[source] = True
+            print(
+                f"[ALERT] Observe-only: {source} raw bytes unchanged/stalled for "
+                f"{self.streaks[source]} consecutive polls.",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    def check(self, rng_obj, use_audio: bool, use_video: bool) -> None:
+        if rng_obj is None or not getattr(rng_obj, "running", False):
+            return
+        with self._lock:
+            if use_audio and getattr(rng_obj, "audio_poll", None) is not None:
+                self._update_source("audio", rng_obj.audio_poll.changed())
+            if use_video and getattr(rng_obj, "videostream", None) is not None:
+                self._update_source("video", rng_obj.videostream.raw_frame_changed())
+
+health_watcher = SourceHealthWatcher()
+_monitor_stop = threading.Event()
+
+POLL_INTERVAL = 1.0
+_last_poll_time = 0.0
+_poll_lock = threading.Lock()
+
+
+def poll_health_if_due() -> None:
+    global _last_poll_time
+    if not running or rng is None or active_capture_sources is None:
+        return
+    now = time.monotonic()
+    with _poll_lock:
+        if now - _last_poll_time < POLL_INTERVAL:
+            return
+        _last_poll_time = now
+    health_watcher.check(
+        rng,
+        active_capture_sources["audio"],
+        active_capture_sources["video"],
+    )
+
+
+def _monitor_loop() -> None:
+    while not _monitor_stop.wait(POLL_INTERVAL):
+        poll_health_if_due()
 
 def timestamp():
     return datetime.now().astimezone().isoformat(timespec="milliseconds")
@@ -225,7 +302,7 @@ def select_device(label, devices):
         print("That index is not in the detected device list.")
 
 def start(rng, use_audio=True, use_video=True):
-    global running, active_capture_sources
+    global running, active_capture_sources, _last_poll_time
 
     if not isinstance(use_audio, bool) or not isinstance(use_video, bool):
         raise ValueError("Capture source selections must be booleans")
@@ -270,6 +347,9 @@ def start(rng, use_audio=True, use_video=True):
         raise
     running = True
     active_capture_sources = requested_sources
+    health_watcher.reset()
+    with _poll_lock:
+        _last_poll_time = 0.0
     globals()["rng"] = rng
     log_capture_event("capture_started")
     return rng
@@ -492,6 +572,8 @@ def request_values(rng, count):
 
         print(f"Value {index + 1}: {value}", flush=True)
         log_rng_value(value, "request")
+        if active_capture_sources is not None:
+            poll_health_if_due()
 
     print(
         f"Received {count} requested values.",
@@ -569,6 +651,9 @@ def write_nist_compatible(rng):
                 # Log the same value to the CSV output log
                 log_rng_value(unsigned_n, "nist")
 
+                if active_capture_sources is not None:
+                    poll_health_if_due()
+
                 i += 1
 
     except (OSError, OverflowError, ValueError, RuntimeError) as error:
@@ -611,6 +696,9 @@ def main():
     }
 
     try:
+        _monitor_stop.clear()
+        threading.Thread(target=_monitor_loop, daemon=True).start()
+
         while True:
             print("\nPeripheRNG menu:")
             for key, (label, _) in menu.items():
@@ -655,6 +743,7 @@ def main():
                 free(rng)
         finally:
             close_output_log()
+            _monitor_stop.set()
 
 if __name__ == "__main__":
     main()

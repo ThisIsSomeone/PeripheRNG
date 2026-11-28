@@ -15,6 +15,12 @@ class CameraInterface:
         self.nchunks_stored: int = 0
         self.frame_mean: int = 0
 
+        self._raw_lock = threading.Lock()
+        self._latest_frame: bytes | None = None
+        self._frame_count: int = 0
+        self._prev_frame: bytes | None = None
+        self._prev_frame_count: int = 0
+
     def _open_camera(self, camera_index: int, timeout: int=10) -> cv.VideoCapture:
         backend, backend_name = self._get_camera_backend()
         try:
@@ -51,6 +57,10 @@ class CameraInterface:
 
             if ret:
                 self.orig_frame_size = frame.shape
+                with self._raw_lock:
+                    self._latest_frame = frame.tobytes()
+                    self._frame_count += 1
+
                 self.chunk_buffer = frame.reshape((-1, 4))
                 self.nchunks_stored = np.shape(self.chunk_buffer)[0]
                 self.frame_mean = np.mean(frame.flatten())
@@ -68,6 +78,17 @@ class CameraInterface:
 
     def _log(self, message: str):
         print(message, file=sys.stderr, flush=True)
+
+    def raw_frame_changed(self) -> bool | None:
+        """True if a new frame arrived and differs, False if stuck/no new frame, None on first poll."""
+        with self._raw_lock:
+            cur, cur_count = self._latest_frame, self._frame_count
+            prev, prev_count = self._prev_frame, self._prev_frame_count
+            self._prev_frame, self._prev_frame_count = cur, cur_count
+
+        if cur is None or prev is None or prev_count == 0:
+            return None
+        return cur_count > prev_count and cur != prev
 
 
 """
