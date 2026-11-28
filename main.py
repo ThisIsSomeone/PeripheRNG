@@ -501,9 +501,8 @@ def request_values(rng, count):
 
 
 def write_nist_compatible(rng):
-    if rng is None:
-        print("Please init the RNG first")
-        return
+    if not running:
+        rng = start(rng)
 
     count = 1_000_000
     filename = "nistfile.bin"
