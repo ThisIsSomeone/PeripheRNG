@@ -1,7 +1,7 @@
 import sys
 
 import pyaudio
-
+import threading
 
 DEFAULT_AUDIO_FORMAT: int = pyaudio.paInt32
 
@@ -47,3 +47,33 @@ def open_input_stream(audio_format: int, sample_rate: int, frames_per_buffer: in
 
     print("Audio input ready.", file=sys.stderr, flush=True)
     return audio, stream
+
+
+class AudioPoll:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.latest: bytes | None = None
+        self.count: int = 0
+        self._prev: bytes | None = None
+        self._prev_count: int = 0
+
+    def record(self, data: bytes) -> None:
+        with self._lock:
+            self.latest = data
+            self.count += 1
+
+    def reset(self) -> None:
+        with self._lock:
+            self.latest = self._prev = None
+            self.count = self._prev_count = 0
+
+    def changed(self) -> bool | None:
+        """True if new bytes changed, False if stuck/no new data, None on first poll."""
+        with self._lock:
+            cur, cur_count = self.latest, self.count
+            prev, prev_count = self._prev, self._prev_count
+            self._prev, self._prev_count = cur, cur_count
+
+        if cur is None or prev is None or prev_count == 0:
+            return None
+        return cur_count > prev_count and cur != prev

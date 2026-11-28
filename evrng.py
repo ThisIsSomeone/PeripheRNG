@@ -4,7 +4,7 @@ import numpy as np
 import threading
 import cProfile
 
-from audio import DEFAULT_AUDIO_FORMAT, open_input_stream
+from audio import DEFAULT_AUDIO_FORMAT, open_input_stream, AudioPoll
 # from camera import open_camera
 from camera import CameraInterface
 
@@ -42,6 +42,8 @@ class EvRNG:
         self.audio_interface = None
         self.audio_stream = None
         self.videostream: CameraInterface | None = None
+
+        self.audio_poll = AudioPoll()
 
         try:
             if use_audio:
@@ -91,6 +93,16 @@ class EvRNG:
         self.use_audio = use_audio
         self.use_video = use_video
         self.running = True
+
+        self.audio_poll.reset()
+
+        if self.use_video and self.videostream is not None:
+            with self.videostream._raw_lock:
+                self.videostream._latest_frame = None
+                self.videostream._frame_count = 0
+                self.videostream._prev_frame = None
+                self.videostream._prev_frame_count = 0
+
         self.bgthread = threading.Thread(target=self.threadfunc)
         self.bgthread.start()
 
@@ -164,10 +176,13 @@ class EvRNG:
                         exception_on_overflow=False
                     ), np.int64)
 
+                    self.audio_poll.record(audiodata)
+
                     data: np.ndarray = audiodata - np.mean(audiodata)
 
                     hashfunc.update(data.tobytes())
                     source_updated = True
+
 
                 if self.use_video and self.videostream is not None:
                     ret: bool
