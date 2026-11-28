@@ -712,7 +712,9 @@ def write_10_nist_compatible(rng):
     if not running:
         rng = start(rng)
 
-    # Create output file
+    start_time = time.time()
+
+    # Create output files
     for file_i in range(10):
         try:
             filename_parts = filename.split('.')
@@ -721,7 +723,6 @@ def write_10_nist_compatible(rng):
                 current_filename = '.'.join(filename_parts[:-1]) + "_" + str(file_i) + "." + filename_parts[-1]
 
             with open(current_filename, "wb") as outfile:
-                start_time = time.time()
 
                 i = 0
                 while i < count:
@@ -741,7 +742,7 @@ def write_10_nist_compatible(rng):
                     )
 
                     # Log the same value to the CSV output log
-                    if i == 0:
+                    if file_i == 0:
                         log_rng_value(unsigned_n, "nist")
 
                     if active_capture_sources is not None:
@@ -756,8 +757,8 @@ def write_10_nist_compatible(rng):
     elapsed = time.time() - start_time
 
     print(
-        f"Generated and wrote {count} 64-bit values "
-        f"({count * 8:,} bytes) in {elapsed:.2f} seconds."
+        f"Generated and wrote 10x{count} 64-bit values "
+        f"({10 * count * 8:,} bytes) in {elapsed:.2f} seconds."
     )
 
 def test(rng):
