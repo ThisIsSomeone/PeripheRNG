@@ -667,6 +667,99 @@ def write_nist_compatible(rng):
         f"({count * 8:,} bytes) in {elapsed:.2f} seconds."
     )
 
+# Like write_nist_compatible, but 10 times (only calling the logger the first time)
+def write_10_nist_compatible(rng):
+    if not running:
+        rng = start(rng)
+
+    count = 1_000_000
+    filename = "nistfile.bin"
+
+    # Get number of values
+    while True:
+        try:
+            in_count = input(
+                f"Number of values per nistfile (default {count}): "
+            ).strip()
+
+            if in_count:
+                count = int(in_count)
+
+            if count <= 0:
+                raise ValueError
+
+            break
+        except ValueError:
+            print("Enter a positive integer.")
+
+    # Get output filename
+    while True:
+        inputstr = input(
+            f"File to write to (default {filename}): "
+        ).strip()
+
+        if not inputstr:
+            break
+
+        if Path(inputstr).name in ("", ".", ".."):
+            print("Invalid file name.")
+            continue
+
+        filename = inputstr
+        break
+
+    # Ensure capture is running
+    if not running:
+        rng = start(rng)
+
+    # Create output file
+    for file_i in range(10):
+        try:
+            filename_parts = filename.split('.')
+            current_filename = filename
+            if len(filename_parts) > 1:
+                current_filename = '.'.join(filename_parts[:-1]) + "_" + str(file_i) + "." + filename_parts[-1]
+
+            with open(current_filename, "wb") as outfile:
+                start_time = time.time()
+
+                i = 0
+                while i < count:
+                    n = rng.getint64(verbose=False)
+
+                    if n is None:
+                        if not rng.running:
+                            raise RuntimeError("Capture stopped before all requested values were generated")
+                        time.sleep(0.005)
+                        continue
+
+                    unsigned_n = int(n) & ((1 << 64) - 1)
+
+                    # Write one unsigned 64-bit integer (8 bytes)
+                    outfile.write(
+                        unsigned_n.to_bytes(8, byteorder="big", signed=False)
+                    )
+
+                    # Log the same value to the CSV output log
+                    if i == 0:
+                        log_rng_value(unsigned_n, "nist")
+
+                    if active_capture_sources is not None:
+                        poll_health_if_due()
+
+                    i += 1
+
+        except (OSError, OverflowError, ValueError, RuntimeError) as error:
+            print(f"Error writing output file: {error}")
+            return
+
+    elapsed = time.time() - start_time
+
+    print(
+        f"Generated and wrote {count} 64-bit values "
+        f"({count * 8:,} bytes) in {elapsed:.2f} seconds."
+    )
+
 def test(rng):
     if not running:
         rng = start(rng)
@@ -692,7 +785,8 @@ def main():
         "9": ("Save device config", lambda: save_config()),
         "10": ("Initialize from config file", lambda: init_from_file(rng)),
         "11": ("Toggle RNG output logging", lambda: toggle_output_log()),
-        "12": ("Create a NIST-compatible file", lambda: write_nist_compatible(rng))
+        "12": ("Create a NIST-compatible file", lambda: write_nist_compatible(rng)),
+        "13": ("Create a NIST-compatible file", lambda: write_10_nist_compatible(rng))
     }
 
     try:
