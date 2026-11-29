@@ -1,3 +1,8 @@
+# This file is responsible for both logging the RNG for testing and for attack detection
+# It uses a bg thread for the logger and a seperate thread for the attack detection to minimize impact on TRNG perfromance
+# but it does bloat the file so we seperated it
+# by Alette Farzad, Sam Hoijtema and Lianne van den Bosch
+
 import csv
 import os
 import platform
@@ -9,7 +14,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-
+# CSV Log Fields
 LOG_FIELDS = (
     "timestamp",
     "event",
@@ -32,18 +37,19 @@ LOG_FIELDS = (
     "python_version",
 )
 
-LOG_SENTINEL = object()
-LOG_BATCH_SIZE = 1000
-LOG_FLUSH_INTERVAL_SEC = 0.5
+LOG_SENTINEL = object() # ensures the bg thread to quit when log is closed
+LOG_BATCH_SIZE = 1000 # by batching writes we reduce flushes and therefore greatly improve performance instead of logging each value
+LOG_FLUSH_INTERVAL_SEC = 0.5 # we maximally wait this long before flushing even if batch size not reached
 CPU_SAMPLE_INTERVAL_SEC = 0.25
-STALL_THRESHOLD = 3
-POLL_INTERVAL = 1.0
+STALL_THRESHOLD = 3 # how many unchanged bytes until we decide that an "attack" is happening
+POLL_INTERVAL = 1.0 # how often we poll for an attack
 
+# System Stats
 SYSTEM_PLATFORM = platform.platform()
 LOGICAL_CPU_COUNT = os.cpu_count()
 PYTHON_VERSION = platform.python_version()
 
-
+# Attack Detector
 class SourceHealthWatcher:
     def __init__(self, threshold: int = STALL_THRESHOLD) -> None:
         self.threshold = threshold
@@ -56,6 +62,8 @@ class SourceHealthWatcher:
             self.streaks = {"audio": 0, "video": 0}
             self.reported = {"audio": False, "video": False}
 
+    # update state
+    # note that when an attack is repoprted it just stays like that until it recovers or reset by re-initialization
     def _update_source(self, source: str, state: bool | None) -> None:
         # state is True (ok), False (unchanged/no new sample), or None (baseline set)
         if state is None:
@@ -63,7 +71,7 @@ class SourceHealthWatcher:
         if state:
             if self.reported[source]:
                 print(
-                    f"[INFO] {source.capitalize()} raw bytes changing again (recovered).",
+                    f"{source.capitalize()} raw bytes changing again.",
                     file=sys.stderr,
                     flush=True,
                 )
@@ -75,12 +83,13 @@ class SourceHealthWatcher:
         if self.streaks[source] >= self.threshold and not self.reported[source]:
             self.reported[source] = True
             print(
-                f"[ALERT] Observe-only: {source} raw bytes unchanged/stalled for "
-                f"{self.streaks[source]} consecutive polls.",
+                f"{source} raw bytes unchanged/stalled for "
+                f"{self.streaks[source]} consecutive polls. Attack suspected.", # can in theory be an attack, a stalled device or a device that isn't connected
                 file=sys.stderr,
                 flush=True,
             )
 
+    # checks the states of devices
     def check(self, rng_obj, use_audio: bool, use_video: bool) -> None:
         if rng_obj is None or not getattr(rng_obj, "running", False):
             return
@@ -90,7 +99,8 @@ class SourceHealthWatcher:
             if use_video and getattr(rng_obj, "videostream", None) is not None:
                 self._update_source("video", rng_obj.videostream.raw_frame_changed())
 
-
+# Log system for extra system stats like mem usage and cpu usage for testing
+# excuse the amount of threading mess
 class RngOutputLogger:
     def __init__(self, log_directory: Path) -> None:
         self.log_directory = log_directory
@@ -134,11 +144,7 @@ class RngOutputLogger:
             if now - self._last_poll_time < POLL_INTERVAL:
                 return
             self._last_poll_time = now
-        self.health_watcher.check(
-            self.rng,
-            self.active_capture_sources["audio"],
-            self.active_capture_sources["video"],
-        )
+        self.health_watcher.check(self.rng, self.active_capture_sources["audio"], self.active_capture_sources["video"])
 
     def _monitor_loop(self) -> None:
         while not self._monitor_stop.wait(POLL_INTERVAL):
@@ -168,6 +174,7 @@ class RngOutputLogger:
         unsigned_value = int(value) & ((1 << 64) - 1)
         return unsigned_value.to_bytes(8, byteorder="big", signed=False)
 
+    # builds a full row in the log and also is reponsible for logging cpu and rss stats
     def _build_log_row(self, item, snap_fields, cpu_state):
         kind = item[0]
         last_cpu_sample, last_cpu_percent, last_rss_sample, last_rss_bytes = cpu_state
@@ -235,6 +242,7 @@ class RngOutputLogger:
             **snap_fields,
         }
 
+    # the main loop that is responsible for writing the logs away, happens on a seperate thread to not affect the TRNG performance as much when testing
     def _log_writer_loop(self, log_file, writer, initial_fields) -> None:
         snap_fields = initial_fields
         cpu_state = [None, "", 0.0, ""]
@@ -307,6 +315,7 @@ class RngOutputLogger:
             fields,
         ))
 
+    # logs when the TRNG is set on or off so multiple runs can be included in the same file
     def log_capture_event(self, event):
         if self.output_log_writer is None or self.log_writer_thread is None:
             return
@@ -387,5 +396,5 @@ class RngOutputLogger:
         self.log_writer_thread = worker
         self.output_log_sequence = 0
         if self.running:
-            self.log_capture_event("capture_active")
+            self.log_capture_event("capture_active") # so we dont miss the capture log if the RNG is already running
         print(f"RNG output log: {path}")
