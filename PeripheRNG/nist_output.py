@@ -1,7 +1,10 @@
+# A file with helper functions to write NIST compatible files
+# by Alette Farzad, Sam Hoijtema and Lianne van den Bosch
+
 import time
 from pathlib import Path
 
-
+# Prompts how many values to write into the NIST file
 def prompt_count(default_count, label):
     while True:
         try:
@@ -21,7 +24,7 @@ def prompt_count(default_count, label):
         except ValueError:
             print("Enter a positive integer.")
 
-
+# Prompts the NIST file name (.bin)
 def prompt_filename(default_filename):
     while True:
         inputstr = input(
@@ -37,7 +40,8 @@ def prompt_filename(default_filename):
 
         return inputstr
 
-
+# Writes the values away to the NIST file
+# Does this as unsigned to prevent OverflowError on Windows when writing negative values
 def write_values(rng, outfile, count, log_value=None, poll_health=None):
     i = 0
     while i < count:
@@ -59,7 +63,7 @@ def write_values(rng, outfile, count, log_value=None, poll_health=None):
 
         i += 1
 
-
+# Appends a number to the filename before the extension for automated testing
 def numbered_filename(filename, file_index):
     filename_parts = filename.split('.')
     if len(filename_parts) > 1:
