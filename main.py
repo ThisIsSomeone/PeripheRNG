@@ -6,6 +6,7 @@ import sys
 import time
 import psutil
 import threading
+import queue
 from datetime import datetime
 from pathlib import Path
 
@@ -40,6 +41,14 @@ LOG_FIELDS = (
 SYSTEM_PLATFORM = platform.platform()
 LOGICAL_CPU_COUNT = os.cpu_count()
 PYTHON_VERSION = platform.python_version()
+
+
+
+LOG_SENTINEL = object()
+LOG_BATCH_SIZE = 1000
+LOG_FLUSH_INTERVAL_SEC = 0.5
+log_queue: queue.Queue = queue.Queue()
+log_writer_thread: threading.Thread | None = None
 
 initialised = False
 running = False
@@ -158,95 +167,193 @@ def rng_value_bytes(value):
     return unsigned_value.to_bytes(8, byteorder="big", signed=False)
 
 
-def log_rng_value(value, source):
-    global output_log_sequence, last_cpu_sample, last_cpu_percent
+def _build_log_row(item, snap_fields, cpu_state):
+    kind = item[0]
+    last_cpu_sample, last_cpu_percent, last_rss_sample, last_rss_bytes = cpu_state
 
-    if output_log_writer is None:
-        return
+    if kind == "rng_value":
+        _, ts, source, value, _, _ = item
+        wall_time = time.perf_counter()
+        process_time = time.process_time()
 
-    wall_time = time.perf_counter()
-    process_time = time.process_time()
-
-    if last_cpu_sample is None:
-        last_cpu_sample = (wall_time, process_time)
-        cpu_percent = ""
-    else:
-        previous_wall_time, previous_process_time = last_cpu_sample
-        elapsed = wall_time - previous_wall_time
-
-        if elapsed >= CPU_SAMPLE_INTERVAL_SEC:
-            cpu_percent = round(
-                (process_time - previous_process_time) / elapsed * 100,
-                2
-            )
+        if last_cpu_sample is None:
             last_cpu_sample = (wall_time, process_time)
-            last_cpu_percent = cpu_percent
+            cpu_percent = ""
         else:
-            cpu_percent = last_cpu_percent
+            prev_wall, prev_proc = last_cpu_sample
+            elapsed = wall_time - prev_wall
+            if elapsed >= CPU_SAMPLE_INTERVAL_SEC:
+                cpu_percent = round((process_time - prev_proc) / elapsed * 100, 2)
+                last_cpu_sample = (wall_time, process_time)
+                last_cpu_percent = cpu_percent
+            else:
+                cpu_percent = last_cpu_percent
 
-    value = int(value)
-    value_bytes = rng_value_bytes(value)
-    unsigned_value = int.from_bytes(value_bytes, byteorder="big")
+        if wall_time - last_rss_sample >= CPU_SAMPLE_INTERVAL_SEC:
+            last_rss_bytes = process.memory_info().rss
+            last_rss_sample = wall_time
 
-    output_log_sequence += 1
+        value = int(value)
+        value_bytes = rng_value_bytes(value)
+        unsigned_value = int.from_bytes(value_bytes, byteorder="big")
 
-    output_log_writer.writerow({
-        "timestamp": timestamp(),
-        "event": "rng_value",
-        "source": source,
-        "sequence": output_log_sequence,
-        "value": value,
-        "value_hex": f"0x{unsigned_value:016x}",
-        "value_bytes_hex": value_bytes.hex(),
-        "bit_width": 64,
-        "ones_count": bin(unsigned_value).count("1"),
-        "process_cpu_percent_of_one_core": cpu_percent,
-        "process_memory_rss_bytes": process.memory_info().rss,
-        **capture_log_fields(),
-    })
+        cpu_state[:] = [last_cpu_sample, last_cpu_percent, last_rss_sample, last_rss_bytes]
+        return {
+            "timestamp": ts,
+            "event": "rng_value",
+            "source": source,
+            "sequence": item[4],
+            "value": value,
+            "value_hex": f"0x{unsigned_value:016x}",
+            "value_bytes_hex": value_bytes.hex(),
+            "bit_width": 64,
+            "ones_count": bin(unsigned_value).count("1"),
+            "process_cpu_percent_of_one_core": cpu_percent,
+            "process_memory_rss_bytes": last_rss_bytes,
+            **snap_fields,
+        }
 
-    output_log_file.flush()
-
-def log_capture_event(event):
-    global last_cpu_sample, last_cpu_percent
-
-    if output_log_writer is None:
-        return
-    output_log_writer.writerow({
-        "timestamp": timestamp(),
-        "event": event,
-        "source": "capture",
-        "process_memory_rss_bytes": process.memory_info().rss,
-        **capture_log_fields(),
-    })
-    output_log_file.flush()
-
-    if event in ("capture_started", "capture_active"):
+    # kind == "capture_event"
+    _, ts, event, snap_fields, reset_mode = item
+    if reset_mode == "start":
         last_cpu_sample = (time.perf_counter(), time.process_time())
         last_cpu_percent = ""
-    elif event == "capture_stopped":
+    elif reset_mode == "stop":
         last_cpu_sample = None
         last_cpu_percent = ""
+    if last_rss_bytes == "":
+        last_rss_bytes = process.memory_info().rss
+        last_rss_sample = time.perf_counter()
+
+    cpu_state[:] = [last_cpu_sample, last_cpu_percent, last_rss_sample, last_rss_bytes]
+    return {
+        "timestamp": ts,
+        "event": event,
+        "source": "capture",
+        "process_memory_rss_bytes": last_rss_bytes,
+        **snap_fields,
+    }
+
+
+def _log_writer_loop(q, log_file, writer, initial_fields) -> None:
+    snap_fields = initial_fields
+    cpu_state = [None, "", 0.0, ""]
+    pending = 0
+    last_flush = time.monotonic()
+
+    while True:
+        timeout = max(0.05, LOG_FLUSH_INTERVAL_SEC - (time.monotonic() - last_flush))
+        try:
+            item = q.get(timeout=timeout)
+        except queue.Empty:
+            if pending > 0:
+                log_file.flush()
+                pending = 0
+            last_flush = time.monotonic()
+            continue
+
+        if item is LOG_SENTINEL:
+            q.task_done()
+            while True:
+                try:
+                    rem = q.get_nowait()
+                except queue.Empty:
+                    break
+                if rem is not LOG_SENTINEL:
+                    if rem[0] == "capture_event" and rem[3] is not None:
+                        snap_fields = rem[3]
+                    elif rem[0] == "rng_value" and rem[5] is not None:
+                        snap_fields = rem[5]
+                    writer.writerow(_build_log_row(rem, snap_fields, cpu_state))
+                q.task_done()
+            break
+
+        if item[0] == "capture_event" and item[3] is not None:
+            snap_fields = item[3]
+        elif item[0] == "rng_value" and item[5] is not None:
+            snap_fields = item[5]
+
+        row = _build_log_row(item, snap_fields, cpu_state)
+        writer.writerow(row)
+        pending += 1
+
+        now = time.monotonic()
+        if pending >= LOG_BATCH_SIZE or (now - last_flush) >= LOG_FLUSH_INTERVAL_SEC:
+            log_file.flush()
+            pending = 0
+            last_flush = now
+
+        q.task_done()
+
+    try:
+        log_file.flush()
+    finally:
+        log_file.close()
+
+
+def log_rng_value(value, source):
+    global output_log_sequence
+
+    if output_log_writer is None or log_writer_thread is None:
+        return
+
+    output_log_sequence += 1
+    fields = capture_log_fields() if active_capture_sources is not None else None
+    log_queue.put((
+        "rng_value",
+        timestamp(),
+        source,
+        int(value),
+        output_log_sequence,
+        fields,
+    ))
+
+
+def log_capture_event(event):
+    if output_log_writer is None or log_writer_thread is None:
+        return
+
+    reset_mode = None
+    if event in ("capture_started", "capture_active"):
+        reset_mode = "start"
+    elif event == "capture_stopped":
+        reset_mode = "stop"
+
+    fields = capture_log_fields() if active_capture_sources is not None else None
+    log_queue.put((
+        "capture_event",
+        timestamp(),
+        event,
+        fields,
+        reset_mode,
+    ))
 
 def close_output_log():
-    global output_log_file, output_log_writer, output_log_path, last_cpu_sample, last_cpu_percent
+    global output_log_file, output_log_writer, output_log_path, log_writer_thread
+    global last_cpu_sample, last_cpu_percent
 
-    if output_log_file is None:
-        return
-    try:
-        output_log_file.flush()
-    finally:
+    thread = log_writer_thread
+    f = output_log_file
+
+    output_log_file = None
+    output_log_writer = None
+    output_log_path = None
+    log_writer_thread = None
+    last_cpu_sample = None
+    last_cpu_percent = ""
+
+    if thread is not None and thread.is_alive():
+        log_queue.put(LOG_SENTINEL)
+        thread.join(timeout=5.0)
+    elif f is not None:
         try:
-            output_log_file.close()
+            f.flush()
         finally:
-            output_log_file = None
-            output_log_writer = None
-            output_log_path = None
-            last_cpu_sample = None
-            last_cpu_percent = ""
+            f.close()
+
 
 def toggle_output_log():
-    global output_log_file, output_log_writer, output_log_path
+    global output_log_file, output_log_writer, output_log_path, log_writer_thread
     global output_log_sequence, last_cpu_sample, last_cpu_percent
 
     if output_log_file is not None:
@@ -267,9 +374,28 @@ def toggle_output_log():
         log_file.close()
         raise
 
+    initial_fields = capture_log_fields() if active_capture_sources is not None else {
+        "logical_cpu_count": LOGICAL_CPU_COUNT,
+        "audio_used": "false",
+        "video_used": "false",
+        "audio_format": "",
+        "audio_samplerate": "",
+        "buffer_size": 1024,
+        "platform": SYSTEM_PLATFORM,
+        "python_version": PYTHON_VERSION,
+    }
+
+    worker = threading.Thread(
+        target=_log_writer_loop,
+        args=(log_queue, log_file, writer, initial_fields),
+        daemon=True,
+    )
+    worker.start()
+
     output_log_file = log_file
     output_log_writer = writer
     output_log_path = path
+    log_writer_thread = worker
     output_log_sequence = 0
     last_cpu_sample = None
     last_cpu_percent = ""
