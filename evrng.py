@@ -1,11 +1,8 @@
-import sys
 import hashlib
 import numpy as np
 import threading
-import cProfile
 
 from audio import DEFAULT_AUDIO_FORMAT, open_input_stream, AudioPoll
-# from camera import open_camera
 from camera import CameraInterface
 
 BLAKE2_BLOCK_SIZE = 256
@@ -54,7 +51,6 @@ class EvRNG:
                     device_index=audio_device_index
                 )
             if use_video:
-                # self.videostream = open_camera(camera_index, timeout=10)
                 self.videostream = CameraInterface(camera_index)
         except Exception:
             try:

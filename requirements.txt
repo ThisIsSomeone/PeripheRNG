@@ -1,3 +1,5 @@
-Pyaudio
+PyAudio
+numpy
 opencv-python
-pandas # for logger extractor
+pandas
+psutil

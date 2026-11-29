@@ -10,7 +10,6 @@ import queue
 from datetime import datetime
 from pathlib import Path
 
-import cProfile
 from audio import list_input_devices
 from camera import detect_camera_indices
 from evrng import EvRNG
@@ -59,11 +58,7 @@ output_log_file = None
 output_log_writer = None
 output_log_path = None
 output_log_sequence = 0
-last_cpu_sample = None
-output_log_sequence = 0
-last_cpu_sample = None
 CPU_SAMPLE_INTERVAL_SEC = 0.25
-last_cpu_percent = ""
 process = psutil.Process(os.getpid())
 STALL_THRESHOLD = 3
 POLL_INTERVAL = 1.0
@@ -117,7 +112,6 @@ class SourceHealthWatcher:
 health_watcher = SourceHealthWatcher()
 _monitor_stop = threading.Event()
 
-POLL_INTERVAL = 1.0
 _last_poll_time = 0.0
 _poll_lock = threading.Lock()
 
@@ -330,7 +324,6 @@ def log_capture_event(event):
 
 def close_output_log():
     global output_log_file, output_log_writer, output_log_path, log_writer_thread
-    global last_cpu_sample, last_cpu_percent
 
     thread = log_writer_thread
     f = output_log_file
@@ -339,8 +332,6 @@ def close_output_log():
     output_log_writer = None
     output_log_path = None
     log_writer_thread = None
-    last_cpu_sample = None
-    last_cpu_percent = ""
 
     if thread is not None and thread.is_alive():
         log_queue.put(LOG_SENTINEL)
@@ -354,7 +345,7 @@ def close_output_log():
 
 def toggle_output_log():
     global output_log_file, output_log_writer, output_log_path, log_writer_thread
-    global output_log_sequence, last_cpu_sample, last_cpu_percent
+    global output_log_sequence
 
     if output_log_file is not None:
         path = output_log_path
@@ -397,8 +388,6 @@ def toggle_output_log():
     output_log_path = path
     log_writer_thread = worker
     output_log_sequence = 0
-    last_cpu_sample = None
-    last_cpu_percent = ""
     if running:
         log_capture_event("capture_active")
     print(f"RNG output log: {path}")
@@ -968,4 +957,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    # cProfile.run("main()")
