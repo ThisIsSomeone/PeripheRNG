@@ -11,7 +11,6 @@ class CameraInterface:
         self.camera: cv.VideoCapture = self._open_camera(camera_index)
 
         self.chunk_buffer: np.ndarray = np.zeros((1, 4))
-        self.orig_frame_size: tuple[int, int] = (0, 0) # only used for get_frame()
         self.nchunks_stored: int = 0
         self.frame_mean: int = 0
 
@@ -25,7 +24,7 @@ class CameraInterface:
         backend, backend_name = _get_camera_backend()
         try:
             camera: cv.VideoCapture = cv.VideoCapture(camera_index, backend)
-            self._log(f"Opened camera on index {camera_index} with backend {backend_name}")
+            _log(f"Opened camera on index {camera_index} with backend {backend_name}")
             return camera
         except:
             raise RuntimeError(
@@ -39,7 +38,7 @@ class CameraInterface:
             try:
                 self.camera.release()
             except KeyboardInterrupt:
-                self._log("Interrupted while releasing camera; continuing shutdown.")
+                _log("Interrupted while releasing camera; continuing shutdown.")
             finally:
                 self.camera = None
 
@@ -54,7 +53,6 @@ class CameraInterface:
             ret, frame = self.camera.read()
 
             if ret:
-                self.orig_frame_size = frame.shape
                 with self._raw_lock:
                     self._latest_frame = frame.tobytes()
                     self._frame_count += 1
@@ -71,11 +69,12 @@ class CameraInterface:
 
         return True, chunk
 
-    def get_frame(self) -> np.ndarray:
-        return self.chunk_buffer.reshape(self.orig_frame_size)
-
-    def _log(self, message: str):
-        print(message, file=sys.stderr, flush=True)
+    def reset_frame_poll(self) -> None:
+        with self._raw_lock:
+            self._latest_frame = None
+            self._frame_count = 0
+            self._prev_frame = None
+            self._prev_frame_count = 0
 
     def raw_frame_changed(self) -> bool | None:
         """True if a new frame differs, False if a new frame has identical bytes, None if no new frame yet."""

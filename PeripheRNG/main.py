@@ -1,13 +1,17 @@
-import json
 import sys
 import time
 import threading
 from pathlib import Path
 
-from audio import list_input_devices
-from camera import detect_camera_indices
-from evrng import EvRNG
+from device_config import (
+    load_config as load_config_file,
+    save_config as save_config_file,
+    select_device_options,
+    validate_device_options,
+)
+from evrng import EvRNG, validate_capture_sources
 from logging import RngOutputLogger
+from nist_output import numbered_filename, prompt_count, prompt_filename, write_values
 
 CONFIG_DIRECTORY = Path(__file__).resolve().parent / "configs"
 LOG_DIRECTORY = Path(__file__).resolve().parent / "logs"
@@ -18,37 +22,13 @@ current_device_options = None
 active_capture_sources = None
 rng_logger = RngOutputLogger(LOG_DIRECTORY)
 
-def select_device(label, devices):
-    print(f"\nAvailable {label} devices:")
-    for index, name in devices:
-        print(f"  [{index}] {name}")
-
-    valid_indexes = {index for index, _ in devices}
-    default_index = devices[0][0]
-    while True:
-        selection = input(
-            f"Select {label} index [{default_index}]: "
-        ).strip()
-        if not selection:
-            return default_index
-
-        try:
-            index = int(selection)
-        except ValueError:
-            print("Enter one of the listed numeric indexes.")
-            continue
-
-        if index in valid_indexes:
-            return index
-        print("That index is not in the detected device list.")
+def sync_rng_logger_state(rng_obj=None):
+    rng_logger.set_capture_state(rng_obj, running, active_capture_sources)
 
 def start(rng, use_audio=True, use_video=True):
     global running, active_capture_sources
 
-    if not isinstance(use_audio, bool) or not isinstance(use_video, bool):
-        raise ValueError("Capture source selections must be booleans")
-    if not use_audio and not use_video:
-        raise ValueError("At least one capture source must be enabled")
+    validate_capture_sources(use_audio, use_video)
 
     requested_sources = {"audio": use_audio, "video": use_video}
     if running:
@@ -85,11 +65,11 @@ def start(rng, use_audio=True, use_video=True):
     except Exception:
         running = False
         active_capture_sources = None
-        rng_logger.set_capture_state(rng, running, active_capture_sources)
+        sync_rng_logger_state(rng)
         raise
     running = True
     active_capture_sources = requested_sources
-    rng_logger.set_capture_state(rng, running, active_capture_sources)
+    sync_rng_logger_state(rng)
     rng_logger.reset_health_watcher()
     globals()["rng"] = rng
     rng_logger.log_capture_event("capture_started")
@@ -105,111 +85,21 @@ def stop(rng):
     rng.stop()
     running = False
     try:
-        rng_logger.set_capture_state(rng, running, active_capture_sources)
+        sync_rng_logger_state(rng)
         rng_logger.log_capture_event("capture_stopped")
     finally:
         active_capture_sources = None
-        rng_logger.set_capture_state(rng, running, active_capture_sources)
-
-def select_device_options(use_audio=True, use_video=True, existing_options=None):
-    if not use_audio and not use_video:
-        raise ValueError("At least one capture source must be enabled")
-
-    existing_options = existing_options or {}
-    audio_device_index = None
-    camera_index = None
-
-    if use_audio:
-        audio_device_index = existing_options.get("audio_device_index")
-        if audio_device_index is None:
-            print("Detecting audio input devices...", file=sys.stderr, flush=True)
-            audio_devices = list_input_devices()
-            if not audio_devices:
-                raise RuntimeError("No audio input devices were detected")
-            audio_device_index = select_device("audio input", audio_devices)
-
-    if use_video:
-        camera_index = existing_options.get("camera_index")
-        if camera_index is None:
-            print(
-                "Scanning camera indexes 0-4 "
-                "(up to 2 seconds per index)",
-                file=sys.stderr,
-                flush=True
-            )
-            camera_indexes = detect_camera_indices()
-            if not camera_indexes:
-                raise RuntimeError(
-                    "No cameras were detected at indexes 0-4. "
-                    "Check camera permissions, or increase the scan range in "
-                    "camera.detect_camera_indices."
-                )
-            camera_devices = [
-                (index, f"Camera index {index}")
-                for index in camera_indexes
-            ]
-            camera_index = select_device("camera", camera_devices)
-
-    return {
-        "audio_device_index": audio_device_index,
-        "camera_index": camera_index,
-    }
-
-def validate_device_options(options):
-    if not isinstance(options, dict):
-        raise ValueError("Config must contain a JSON object")
-
-    validated = {}
-    for key in ("audio_device_index", "camera_index"):
-        value = options.get(key)
-        if value is not None and (type(value) is not int or value < 0):
-            raise ValueError(
-                f"Config field '{key}' must be null or a non-negative integer"
-            )
-        validated[key] = value
-    if all(value is None for value in validated.values()):
-        raise ValueError("Config must include at least one device")
-    return validated
-
-def config_path(name):
-    name = name.strip()
-    if name.lower().endswith(".json"):
-        name = name[:-5]
-    if (
-        not name
-        or name in {".", ".."}
-        or any(character in name for character in '<>:"/\\|?*')
-    ):
-        raise ValueError("Enter a valid config name without a path")
-    return CONFIG_DIRECTORY / f"{name}.json"
+        sync_rng_logger_state(rng)
 
 def save_config():
     options = current_device_options
     if options is None:
         options = select_device_options()
-
-    name = input("Config file name (without .json): ")
-    path = config_path(name)
-    if path.exists():
-        overwrite = input(
-            f"{path.name} already exists. Overwrite? [y/N]: "
-        ).strip().lower()
-        if overwrite != "y":
-            print("Config save cancelled.")
-            return
-
-    CONFIG_DIRECTORY.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(options, indent=2) + "\n", encoding="utf-8")
-    print(f"Saved device config to {path}")
-
-def load_config(name):
-    path = config_path(name)
-    with path.open(encoding="utf-8") as config_file:
-        return validate_device_options(json.load(config_file))
+    save_config_file(CONFIG_DIRECTORY, options)
 
 def init_from_file(rng):
     name = input("Config name (without .json): ")
-    device_options = load_config(name)
+    device_options = load_config_file(CONFIG_DIRECTORY, name)
     return init(
         rng,
         device_options,
@@ -220,10 +110,7 @@ def init_from_file(rng):
 def init(rng, device_options=None, use_audio=True, use_video=True):
     global initialised, running, current_device_options
 
-    if not isinstance(use_audio, bool) or not isinstance(use_video, bool):
-        raise ValueError("Capture source selections must be booleans")
-    if not use_audio and not use_video:
-        raise ValueError("At least one capture source must be enabled")
+    validate_capture_sources(use_audio, use_video)
     if device_options is not None:
         device_options = validate_device_options(device_options)
 
@@ -261,7 +148,7 @@ def init(rng, device_options=None, use_audio=True, use_video=True):
                         use_video=use_video)
         initialised = True
         current_device_options = device_options
-        rng_logger.set_capture_state(new_rng, running, active_capture_sources)
+        sync_rng_logger_state(new_rng)
         globals()["rng"] = new_rng
         return new_rng
     except Exception:
@@ -269,7 +156,7 @@ def init(rng, device_options=None, use_audio=True, use_video=True):
             new_rng.free()
         initialised = False
         running = False
-        rng_logger.set_capture_state(None, running, active_capture_sources)
+        sync_rng_logger_state(None)
         globals()["rng"] = None
         raise
 
@@ -278,7 +165,7 @@ def free(rng):
 
     if not initialised:
         print("Devices not initialised. Nothing to free.", file=sys.stderr, flush=True)
-        rng_logger.set_capture_state(rng, running, active_capture_sources)
+        sync_rng_logger_state(rng)
         return
     try:
         if running:
@@ -289,13 +176,13 @@ def free(rng):
             rng.free()
             if running:
                 running = False
-                rng_logger.set_capture_state(rng, running, active_capture_sources)
+                sync_rng_logger_state(rng)
                 rng_logger.log_capture_event("capture_stopped")
         finally:
             initialised = False
             running = False
             active_capture_sources = None
-            rng_logger.set_capture_state(rng, running, active_capture_sources)
+            sync_rng_logger_state(rng)
             globals()["rng"] = None
 
 def get_next_value(rng):
@@ -334,41 +221,8 @@ def write_nist_compatible(rng):
     if not running:
         rng = start(rng)
 
-    count = 1_000_000
-    filename = "nistfile.bin"
-
-    # Get number of values
-    while True:
-        try:
-            in_count = input(
-                f"Number of values (default {count}): "
-            ).strip()
-
-            if in_count:
-                count = int(in_count)
-
-            if count <= 0:
-                raise ValueError
-
-            break
-        except ValueError:
-            print("Enter a positive integer.")
-
-    # Get output filename
-    while True:
-        inputstr = input(
-            f"File to write to (default {filename}): "
-        ).strip()
-
-        if not inputstr:
-            break
-
-        if Path(inputstr).name in ("", ".", ".."):
-            print("Invalid file name.")
-            continue
-
-        filename = inputstr
-        break
+    count = prompt_count(1_000_000, "Number of values")
+    filename = prompt_filename("nistfile.bin")
 
     # Ensure capture is running
     if not running:
@@ -378,31 +232,17 @@ def write_nist_compatible(rng):
     try:
         with open(filename, "wb") as outfile:
             start_time = time.time()
-
-            i = 0
-            while i < count:
-                n = rng.getint64(verbose=False)
-
-                if n is None:
-                    if not rng.running:
-                        raise RuntimeError("Capture stopped before all requested values were generated")
-                    time.sleep(0.005)
-                    continue
-
-                unsigned_n = int(n) & ((1 << 64) - 1)
-
-                # Write one unsigned 64-bit integer (8 bytes)
-                outfile.write(
-                    unsigned_n.to_bytes(8, byteorder="big", signed=False)
-                )
-
-                # Log the same value to the CSV output log
-                rng_logger.log_rng_value(unsigned_n, "nist")
-
-                if active_capture_sources is not None:
+            write_values(
+                rng,
+                outfile,
+                count,
+                lambda unsigned_n: rng_logger.log_rng_value(unsigned_n, "nist"),
+                lambda: (
                     rng_logger.poll_health_if_due()
-
-                i += 1
+                    if active_capture_sources is not None
+                    else None
+                ),
+            )
 
     except (OSError, OverflowError, ValueError, RuntimeError) as error:
         print(f"Error writing output file: {error}")
@@ -420,41 +260,8 @@ def write_10_nist_compatible(rng):
     if not running:
         rng = start(rng)
 
-    count = 1_000_000
-    filename = "nistfile.bin"
-
-    # Get number of values
-    while True:
-        try:
-            in_count = input(
-                f"Number of values per nistfile (default {count}): "
-            ).strip()
-
-            if in_count:
-                count = int(in_count)
-
-            if count <= 0:
-                raise ValueError
-
-            break
-        except ValueError:
-            print("Enter a positive integer.")
-
-    # Get output filename
-    while True:
-        inputstr = input(
-            f"File to write to (default {filename}): "
-        ).strip()
-
-        if not inputstr:
-            break
-
-        if Path(inputstr).name in ("", ".", ".."):
-            print("Invalid file name.")
-            continue
-
-        filename = inputstr
-        break
+    count = prompt_count(1_000_000, "Number of values per nistfile")
+    filename = prompt_filename("nistfile.bin")
 
     # Ensure capture is running
     if not running:
@@ -465,38 +272,23 @@ def write_10_nist_compatible(rng):
     # Create output files
     for file_i in range(10):
         try:
-            filename_parts = filename.split('.')
-            current_filename = filename
-            if len(filename_parts) > 1:
-                current_filename = '.'.join(filename_parts[:-1]) + "_" + str(file_i) + "." + filename_parts[-1]
-
+            current_filename = numbered_filename(filename, file_i)
             with open(current_filename, "wb") as outfile:
-
-                i = 0
-                while i < count:
-                    n = rng.getint64(verbose=False)
-
-                    if n is None:
-                        if not rng.running:
-                            raise RuntimeError("Capture stopped before all requested values were generated")
-                        time.sleep(0.005)
-                        continue
-
-                    unsigned_n = int(n) & ((1 << 64) - 1)
-
-                    # Write one unsigned 64-bit integer (8 bytes)
-                    outfile.write(
-                        unsigned_n.to_bytes(8, byteorder="big", signed=False)
-                    )
-
-                    # Log the same value to the CSV output log
-                    if file_i == 0:
-                        rng_logger.log_rng_value(unsigned_n, "nist")
-
-                    if active_capture_sources is not None:
+                write_values(
+                    rng,
+                    outfile,
+                    count,
+                    (
+                        lambda unsigned_n: rng_logger.log_rng_value(unsigned_n, "nist")
+                        if file_i == 0
+                        else None
+                    ),
+                    lambda: (
                         rng_logger.poll_health_if_due()
-
-                    i += 1
+                        if active_capture_sources is not None
+                        else None
+                    ),
+                )
 
         except (OSError, OverflowError, ValueError, RuntimeError) as error:
             print(f"Error writing output file: {error}")
@@ -539,7 +331,7 @@ def main():
     }
 
     try:
-        rng_logger.set_capture_state(rng, running, active_capture_sources)
+        sync_rng_logger_state(rng)
         rng_logger.start_monitoring()
 
         while True:

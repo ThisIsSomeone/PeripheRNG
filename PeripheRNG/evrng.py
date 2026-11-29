@@ -6,6 +6,13 @@ from audio import DEFAULT_AUDIO_FORMAT, open_input_stream, AudioPoll
 from camera import CameraInterface
 
 BLAKE2_BLOCK_SIZE = 256
+
+def validate_capture_sources(use_audio, use_video):
+    if not isinstance(use_audio, bool) or not isinstance(use_video, bool):
+        raise ValueError("Capture source selections must be booleans")
+    if not use_audio and not use_video:
+        raise ValueError("At least one capture source must be enabled")
+
 class EvRNG:
     def __init__(self,
                     audio_format: int = DEFAULT_AUDIO_FORMAT,
@@ -16,10 +23,7 @@ class EvRNG:
                     use_audio: bool = True,
                     use_video: bool = True
         ):
-        if not isinstance(use_audio, bool) or not isinstance(use_video, bool):
-            raise ValueError("Capture source selections must be booleans")
-        if not use_audio and not use_video:
-            raise ValueError("At least one capture source must be enabled")
+        validate_capture_sources(use_audio, use_video)
 
         self.rngbuffer: np.ndarray = np.zeros(buffer_size, dtype=np.int64)
         self.nstored: int = 0
@@ -53,16 +57,7 @@ class EvRNG:
             if use_video:
                 self.videostream = CameraInterface(camera_index)
         except Exception:
-            try:
-                if self.audio_stream is not None:
-                    self.audio_stream.close()
-            finally:
-                try:
-                    if self.audio_interface is not None:
-                        self.audio_interface.terminate()
-                finally:
-                    if self.videostream is not None:
-                        self.videostream.release()
+            self._release_resources()
             raise
 
     def start(self, use_audio=None, use_video=None) -> None:
@@ -75,10 +70,7 @@ class EvRNG:
             use_audio = self.audio_enabled
         if use_video is None:
             use_video = self.video_enabled
-        if not isinstance(use_audio, bool) or not isinstance(use_video, bool):
-            raise ValueError("Capture source selections must be booleans")
-        if not use_audio and not use_video:
-            raise ValueError("At least one capture source must be enabled")
+        validate_capture_sources(use_audio, use_video)
         if use_audio and not self.audio_enabled:
             raise RuntimeError("Audio was not initialized for this capture")
         if use_video and not self.video_enabled:
@@ -93,11 +85,7 @@ class EvRNG:
         self.audio_poll.reset()
 
         if self.use_video and self.videostream is not None:
-            with self.videostream._raw_lock:
-                self.videostream._latest_frame = None
-                self.videostream._frame_count = 0
-                self.videostream._prev_frame = None
-                self.videostream._prev_frame_count = 0
+            self.videostream.reset_frame_poll()
 
         self.bgthread = threading.Thread(target=self.threadfunc)
         self.bgthread.start()
@@ -125,16 +113,19 @@ class EvRNG:
         try:
             self.stop()
         finally:
+            self._release_resources()
+
+    def _release_resources(self) -> None:
+        try:
+            if self.audio_stream is not None:
+                self.audio_stream.close()
+        finally:
             try:
-                if self.audio_stream is not None:
-                    self.audio_stream.close()
+                if self.audio_interface is not None:
+                    self.audio_interface.terminate()
             finally:
-                try:
-                    if self.audio_interface is not None:
-                        self.audio_interface.terminate()
-                finally:
-                    if self.videostream is not None:
-                        self.videostream.release()
+                if self.videostream is not None:
+                    self.videostream.release()
 
     def getint64(self, verbose: bool=True) -> np.int64 | None:
         self._raise_thread_error()
