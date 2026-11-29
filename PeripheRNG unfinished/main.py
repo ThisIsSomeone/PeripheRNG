@@ -59,7 +59,6 @@ def start(rng, use_audio=True, use_video=True):
             use_video=use_video
         )
 
-    print("Starting capture...", file=sys.stderr, flush=True)
     try:
         rng.start(use_audio=use_audio, use_video=use_video)
     except Exception:
@@ -81,7 +80,6 @@ def stop(rng):
     if not running:
         print("Capture not running. Nothing to stop.", file=sys.stderr, flush=True)
         return
-    print("Stopping capture...", file=sys.stderr, flush=True)
     rng.stop()
     running = False
     try:
@@ -118,8 +116,6 @@ def init(rng, device_options=None, use_audio=True, use_video=True):
         stop(rng)
     if initialised:
         free(rng)
-    print("Initializing selected capture sources...", file=sys.stderr, flush=True)
-
     new_rng = None
     try:
         device_options = select_device_options(
@@ -168,22 +164,17 @@ def free(rng):
         sync_rng_logger_state(rng)
         return
     try:
+        rng.free()
         if running:
-            print("Capture running. Stopping...", file=sys.stderr, flush=True)
-        print("Releasing devices...", file=sys.stderr, flush=True)
-    finally:
-        try:
-            rng.free()
-            if running:
-                running = False
-                sync_rng_logger_state(rng)
-                rng_logger.log_capture_event("capture_stopped")
-        finally:
-            initialised = False
             running = False
-            active_capture_sources = None
             sync_rng_logger_state(rng)
-            globals()["rng"] = None
+            rng_logger.log_capture_event("capture_stopped")
+    finally:
+        initialised = False
+        running = False
+        active_capture_sources = None
+        sync_rng_logger_state(rng)
+        globals()["rng"] = None
 
 def get_next_value(rng):
     while rng.nstored == 0:

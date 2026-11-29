@@ -24,10 +24,9 @@ class CameraInterface:
         self._prev_frame_count: int = 0
 
     def _open_camera(self, camera_index: int) -> cv.VideoCapture:
-        backend, backend_name = _get_camera_backend()
+        backend, _ = _get_camera_backend()
         try:
             camera: cv.VideoCapture = cv.VideoCapture(camera_index, backend)
-            _log(f"Opened camera on index {camera_index} with backend {backend_name}")
             return camera
         except:
             raise RuntimeError(

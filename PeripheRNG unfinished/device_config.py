@@ -1,3 +1,7 @@
+# "small" helper for device config to make testing easier
+# by Alette Farzad, Sam Hoijtema and Lianne van den Bosch
+
+
 import json
 import sys
 from pathlib import Path
@@ -42,7 +46,6 @@ def select_device_options(use_audio=True, use_video=True, existing_options=None)
     if use_audio:
         audio_device_index = existing_options.get("audio_device_index")
         if audio_device_index is None:
-            print("Detecting audio input devices...", file=sys.stderr, flush=True)
             audio_devices = list_input_devices()
             if not audio_devices:
                 raise RuntimeError("No audio input devices were detected")
@@ -51,18 +54,10 @@ def select_device_options(use_audio=True, use_video=True, existing_options=None)
     if use_video:
         camera_index = existing_options.get("camera_index")
         if camera_index is None:
-            print(
-                "Scanning camera indexes 0-4 "
-                "(up to 2 seconds per index)",
-                file=sys.stderr,
-                flush=True
-            )
             camera_indexes = detect_camera_indices()
             if not camera_indexes:
                 raise RuntimeError(
                     "No cameras were detected at indexes 0-4. "
-                    "Check camera permissions, or increase the scan range in "
-                    "camera.detect_camera_indices."
                 )
             camera_devices = [
                 (index, f"Camera index {index}")

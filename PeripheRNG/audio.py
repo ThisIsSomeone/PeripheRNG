@@ -25,11 +25,6 @@ def list_input_devices() -> list[tuple[int, str]]:
 def open_input_stream(audio_format: int, sample_rate: int, frames_per_buffer: int,
                       device_index: int | None = None
                      ) -> tuple[pyaudio.PyAudio, pyaudio.Stream]:
-    print(
-        f"Opening audio input at {sample_rate} Hz...",
-        file=sys.stderr,
-        flush=True
-    )
     audio: pyaudio.PyAudio = pyaudio.PyAudio()
     options: dict[str, int | bool] = {
         "format": audio_format,
@@ -48,7 +43,6 @@ def open_input_stream(audio_format: int, sample_rate: int, frames_per_buffer: in
         audio.terminate()
         raise
 
-    print("Audio input ready.", file=sys.stderr, flush=True)
     return audio, stream
 
 # Records raw bytes from audio stream, no actual audio data is processed!! 
