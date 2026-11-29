@@ -1,11 +1,14 @@
-import sys
+# Handles full audio device initialization and byte "recording" for the TRNG
+# by Alette Farzad, Sam Hoijtema and Lianne van den Bosch
 
+import sys
 import pyaudio
 import threading
 
 DEFAULT_AUDIO_FORMAT: int = pyaudio.paInt32
 
-
+# list all input devices
+# unlike camera devices, this is both fast and useful (people typically have more audio devices) so we just do all of them
 def list_input_devices() -> list[tuple[int, str]]:
     audio: pyaudio.PyAudio = pyaudio.PyAudio()
     try:
@@ -18,7 +21,7 @@ def list_input_devices() -> list[tuple[int, str]]:
     finally:
         audio.terminate()
 
-
+# open audio stream
 def open_input_stream(audio_format: int, sample_rate: int, frames_per_buffer: int,
                       device_index: int | None = None
                      ) -> tuple[pyaudio.PyAudio, pyaudio.Stream]:
@@ -48,7 +51,9 @@ def open_input_stream(audio_format: int, sample_rate: int, frames_per_buffer: in
     print("Audio input ready.", file=sys.stderr, flush=True)
     return audio, stream
 
-
+# Records raw bytes from audio stream, no actual audio data is processed!! 
+# Consideration was made to put a filter or some other transformation on the data to guarantee user privacy
+# But funny enough that is an attack target for the TRNG and as long as the code is open source it should in theory be 'private' enough
 class AudioPoll:
     def __init__(self) -> None:
         self._lock = threading.Lock()
