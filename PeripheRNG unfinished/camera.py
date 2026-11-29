@@ -1,3 +1,6 @@
+# Handles full video device initialization and "recording" for the TRNG
+# by Alette Farzad, Sam Hoijtema and Lianne van den Bosch
+
 import platform
 import sys
 import threading
@@ -32,16 +35,19 @@ class CameraInterface:
                 "Check camera permissions, close apps using the camera, "
                 "or try another camera index."
             )
-
+        
     def release(self):
         if self.camera is not None:
             try:
                 self.camera.release()
             except KeyboardInterrupt:
-                _log("Interrupted while releasing camera; continuing shutdown.")
+                _log("Interrupted while releasing camera; continuing shutdown.") # necessary to prevent an annoying crash on shutdown
             finally:
                 self.camera = None
 
+    # read a chunk from the camera and return it
+    # since we flatten the chunk one dimensionally this means the frames are kind of unrecognizable although they could still be reconstructred
+    # still, we never use this data to 'spy' as the code proves
     def read(self) -> tuple[bool, np.ndarray]:
         if self.nchunks_stored <= 0:
 
@@ -76,6 +82,7 @@ class CameraInterface:
             self._prev_frame = None
             self._prev_frame_count = 0
 
+    # for the attack detection, has to be done here to self report
     def raw_frame_changed(self) -> bool | None:
         """True if a new frame differs, False if a new frame has identical bytes, None if no new frame yet."""
         with self._raw_lock:
@@ -90,7 +97,8 @@ class CameraInterface:
             return None
         return cur != prev
 
-
+# General helper to detect whether on Windows or Linux because OpenCV is fussy
+# We have chosen not to support Mac
 def _get_camera_backend():
     system = platform.system()
     if system == "Windows":
@@ -102,7 +110,8 @@ def _get_camera_backend():
         f"Camera capture is not configured for this operating system: {system}"
     )
 
-
+# Check each camera index for a valid device, also picks up virtual cameras
+# Originally meant to be auto selection of a valid camera but this caused issues across devices and this is better for a testing suite
 def detect_camera_indices(max_index=10, timeout=2):
     detected = []
     for index in range(max_index):
@@ -118,7 +127,7 @@ def detect_camera_indices(max_index=10, timeout=2):
 
     return detected
 
-
+# we use a thread to open the camera so we dont freeze the menu if the camera doesn't respond
 def _open_camera(camera_index, timeout):
     backend, backend_name = _get_camera_backend()
     camera_result = {}
@@ -126,6 +135,7 @@ def _open_camera(camera_index, timeout):
     cancel_camera_open = threading.Event()
     camera_result_lock = threading.Lock()
 
+    # python in function definition cause we only use it here
     def open_camera_thread():
         try:
             camera = cv.VideoCapture(camera_index, backend)
@@ -159,7 +169,6 @@ def _open_camera(camera_index, timeout):
         ) from camera_result["error"]
 
     return camera_result["capture"]
-
 
 def _log(message):
     print(message, file=sys.stderr, flush=True)
