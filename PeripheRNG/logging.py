@@ -50,6 +50,9 @@ LOGICAL_CPU_COUNT = os.cpu_count()
 PYTHON_VERSION = platform.python_version()
 
 # Attack Detector
+# Note this is very naive and only triggers on repeated polls of the same bytes
+# It does not detect repeated 'strings' of varying bytes / periodic stuff or physical attacks like putting a cloth on the camera
+# This was a consideration but fell out of scope
 class SourceHealthWatcher:
     def __init__(self, threshold: int = STALL_THRESHOLD) -> None:
         self.threshold = threshold
@@ -63,7 +66,7 @@ class SourceHealthWatcher:
             self.reported = {"audio": False, "video": False}
 
     # update state
-    # note that when an attack is repoprted it just stays like that until it recovers or reset by re-initialization
+    # note that when an attack is reported it just stays like that until it recovers or reset by re-initialization
     def _update_source(self, source: str, state: bool | None) -> None:
         # state is True (ok), False (unchanged/no new sample), or None (baseline set)
         if state is None:

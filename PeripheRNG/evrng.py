@@ -30,6 +30,7 @@ class EvRNG:
         validate_capture_sources(use_audio, use_video)
 
         # The choice was made to use a buffer to store numbers to ensure we can both output a lot of numbers, not block audio/video, etc.
+        # A lot less relevant than it was at the start of development but still useful to keep in account quick bursts of requests
         self.rngbuffer: np.ndarray = np.zeros(buffer_size, dtype=np.int64)
         self.nstored: int = 0
         self.buffer_size: int = buffer_size

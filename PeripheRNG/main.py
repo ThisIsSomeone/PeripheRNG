@@ -1,8 +1,14 @@
+# Testing environment for the PeripheRNG
+# an attempted TRNG that works with audio and video peripherals as its source of entropy
+# Due to a mix of a smart use of buffers, chaotic randomization and hashing we attempted to make a TRNG that is
+# quite light to the system, relatively effective for low risk security applications
+# by Alette Farzad, Sam Hoijtema and Lianne van den Bosch
+
 import sys
 import time
-import threading
 from pathlib import Path
 
+# own libraries / helpers
 from device_config import (
     load_config as load_config_file,
     save_config as save_config_file,
@@ -15,8 +21,11 @@ from nist_output import numbered_filename, prompt_count, prompt_filename, write_
 
 CONFIG_DIRECTORY = Path(__file__).resolve().parent / "configs"
 LOG_DIRECTORY = Path(__file__).resolve().parent / "logs"
+
+# state variables to ensure we dont run an uninitalised rng 
 initialised = False
 running = False
+
 rng = None
 current_device_options = None
 active_capture_sources = None
@@ -137,7 +146,7 @@ def init(rng, device_options=None, use_audio=True, use_video=True):
         )
         new_rng = EvRNG(buffer_size=1024,
                         # audio_format=AUDIO_FORMAT_INT16,
-                        audio_samplerate=48000,
+                        audio_samplerate=48000, # In theory could samplerate be a mode of attack?
                         audio_device_index=device_options["audio_device_index"],
                         camera_index=device_options["camera_index"],
                         use_audio=use_audio,
@@ -184,6 +193,7 @@ def get_next_value(rng):
         time.sleep(0.01)
     return rng.getint64()
 
+# Request as many random values as we want. First 1024 are taken out of buffer
 def request_values(rng, count):
     if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
         raise ValueError("count must be a positive integer")
@@ -292,6 +302,7 @@ def write_10_nist_compatible(rng):
         f"({10 * count * 8:,} bytes) in {elapsed:.2f} seconds."
     )
 
+# basic debugger test, kind of outdated but kept for archival
 def test(rng):
     if not running:
         rng = start(rng)

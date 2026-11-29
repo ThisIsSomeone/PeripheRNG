@@ -110,6 +110,7 @@ def _get_camera_backend():
     )
 
 # Check each camera index for a valid device, also picks up virtual cameras
+# we limit to a max index as cameras are more intensive to check and who has 10 cameras
 # Originally meant to be auto selection of a valid camera but this caused issues across devices and this is better for a testing suite
 def detect_camera_indices(max_index=10, timeout=2):
     detected = []
