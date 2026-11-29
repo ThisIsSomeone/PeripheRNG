@@ -1,3 +1,6 @@
+# A RNG that relies on audio/video as entropy sources
+# by Alette Farzad, Sam Hoijtema and Lianne van den Bosch
+
 import hashlib
 import numpy as np
 import threading
@@ -5,8 +8,9 @@ import threading
 from audio import DEFAULT_AUDIO_FORMAT, open_input_stream, AudioPoll
 from camera import CameraInterface
 
-BLAKE2_BLOCK_SIZE = 256
+BLAKE2_BLOCK_SIZE = 256 # buffer size
 
+# double check to ensure the entropy sources are valid before we start the rng
 def validate_capture_sources(use_audio, use_video):
     if not isinstance(use_audio, bool) or not isinstance(use_video, bool):
         raise ValueError("Capture source selections must be booleans")
@@ -25,6 +29,7 @@ class EvRNG:
         ):
         validate_capture_sources(use_audio, use_video)
 
+        # The choice was made to use a buffer to store numbers to ensure we can both output a lot of numbers, not block audio/video, etc.
         self.rngbuffer: np.ndarray = np.zeros(buffer_size, dtype=np.int64)
         self.nstored: int = 0
         self.buffer_size: int = buffer_size
@@ -60,6 +65,7 @@ class EvRNG:
             self._release_resources()
             raise
 
+    # Has functionality for audio-only or video-only mode for testing, ideal use is with both but testing data will prove this
     def start(self, use_audio=None, use_video=None) -> None:
         if self.running:
             raise RuntimeError("Capture is already running")
@@ -127,6 +133,7 @@ class EvRNG:
                 if self.videostream is not None:
                     self.videostream.release()
 
+    # Return a stored random number from the buffer if possible
     def getint64(self, verbose: bool=True) -> np.int64 | None:
         self._raise_thread_error()
         with self.buffer_lock:
@@ -142,6 +149,7 @@ class EvRNG:
 
             return num
 
+    
     def addtobuf(self, num: np.int64 ) -> None:
         with self.buffer_lock:
             if self.nstored < self.buffer_size:
@@ -150,13 +158,15 @@ class EvRNG:
             else:
                 self.rngbuffer[-1] = num
 
+    # Worker that is responsible for maintaining the RNG. basically, the "RNG" if you will.
     def threadfunc(self) -> None:
         try:
             camera_capture_warning_shown: bool = False
-            hashfunc = hashlib.blake2b()
+            hashfunc = hashlib.blake2b() #TODO: Short explanation on why 2b was chosen?
             while self.running:
                 source_updated: bool = False
 
+                # read a chunk of audio, record those for the attack detection, and update the running hash 
                 if self.use_audio and self.audio_stream is not None:
                     audiodata: np.ndarray = np.frombuffer(self.audio_stream.read(
                         self.audio_chunksize,
@@ -170,7 +180,7 @@ class EvRNG:
                     hashfunc.update(data.tobytes())
                     source_updated = True
 
-
+                # read one camera chunk, and update the hash by just plugging those bytes in
                 if self.use_video and self.videostream is not None:
                     ret: bool
                     chunk: np.ndarray
