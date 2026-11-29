@@ -1,7 +1,6 @@
 # "small" helper for device config to make testing easier
 # by Alette Farzad, Sam Hoijtema and Lianne van den Bosch
 
-
 import json
 import sys
 from pathlib import Path
