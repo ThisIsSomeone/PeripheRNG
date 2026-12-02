@@ -22,7 +22,7 @@ from nist_output import numbered_filename, prompt_count, prompt_filename, write_
 CONFIG_DIRECTORY = Path(__file__).resolve().parent / "configs"
 LOG_DIRECTORY = Path(__file__).resolve().parent / "logs"
 
-# state variables to ensure we dont run an uninitalised rng 
+# state variables to ensure we dont run an uninitalised rng
 initialised = False
 running = False
 
@@ -329,7 +329,7 @@ def main():
         "10": ("Initialize from config file", lambda: init_from_file(rng)),
         "11": ("Toggle RNG output logging", lambda: rng_logger.toggle_output_log()),
         "12": ("Create a NIST-compatible file", lambda: write_nist_compatible(rng)),
-        "13": ("Create a NIST-compatible file", lambda: write_10_nist_compatible(rng))
+        "13": ("Create 10 NIST-compatible files", lambda: write_10_nist_compatible(rng))
     }
 
     try:
