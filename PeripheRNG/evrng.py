@@ -163,7 +163,7 @@ class EvRNG:
     def threadfunc(self) -> None:
         try:
             camera_capture_warning_shown: bool = False
-            hashfunc = hashlib.blake2b() #TODO: Short explanation on why 2b was chosen?
+            hashfunc = hashlib.blake2b()
             while self.running:
                 source_updated: bool = False
 
