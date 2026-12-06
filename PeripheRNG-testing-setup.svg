@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1120" viewBox="0 0 1400 1120" role="img" aria-labelledby="title desc">
+  <title id="title">PeripheRNG testing setup</title>
+  <desc id="desc">Three computing environments are tested across three device states and three RNG modes. Each of the 27 configurations has ten measured one-million-bit samples and one discarded sample for system statistics.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#52708a"/>
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #183247; }
+      .title { font-size: 32px; font-weight: 700; }
+      .subtitle { font-size: 16px; fill: #526b7e; }
+      .head { font-size: 19px; font-weight: 700; }
+      .body { font-size: 15px; }
+      .small { font-size: 13px; fill: #526b7e; }
+      .box { stroke-width: 2; rx: 14; }
+      .arrow { fill: none; stroke: #52708a; stroke-width: 2.5; marker-end: url(#arrow); }
+    </style>
+  </defs>
+
+  <rect width="1400" height="1120" fill="#f5f8fb"/>
+  <text x="700" y="52" text-anchor="middle" class="title">PeripheRNG testing setup</text>
+  <text x="700" y="82" text-anchor="middle" class="subtitle">Cross each environment with each device state and application mode.</text>
+
+  <text x="70" y="132" class="head">Test environments</text>
+  <rect x="70" y="152" width="400" height="220" class="box" fill="#eaf4ff" stroke="#76a9d2"/>
+  <text x="96" y="188" class="head">Windows 10 device</text>
+  <text x="96" y="220" class="body">Python 3.11.9</text>
+  <text x="96" y="250" class="body">Logitech C920 camera</text>
+  <text x="96" y="280" class="body">Lewitt LCT 240 Pro microphone</text>
+  <text x="96" y="310" class="body">Audient Evo 4 XLR connection</text>
+
+  <rect x="500" y="152" width="400" height="220" class="box" fill="#eef7ee" stroke="#8ab98b"/>
+  <text x="526" y="188" class="head">Fedora 45 device</text>
+  <text x="526" y="220" class="body">Python 3.13</text>
+  <text x="526" y="250" class="body">Logitech Brio camera</text>
+  <text x="526" y="280" class="body">Shure SM58 microphone</text>
+  <text x="526" y="310" class="body">Focusrite Scarlett 2i2 (XLR)</text>
+
+  <rect x="930" y="152" width="400" height="220" class="box" fill="#fff5df" stroke="#d7a94b"/>
+  <text x="956" y="188" class="head">Debian 13 virtual machine</text>
+  <text x="956" y="220" class="body">Python 3.13</text>
+  <text x="956" y="250" class="body">Logitech Brio camera</text>
+  <text x="956" y="280" class="body">Shure SM58 microphone</text>
+  <text x="956" y="310" class="body">Focusrite Scarlett 2i2 (XLR)</text>
+
+  <path d="M270 372 L270 410 L700 410 L700 438" class="arrow"/>
+  <path d="M700 372 L700 438" class="arrow"/>
+  <path d="M1130 372 L1130 410 L700 410" fill="none" stroke="#52708a" stroke-width="2.5"/>
+
+  <text x="70" y="474" class="head">Crossed test factors</text>
+  <rect x="70" y="496" width="400" height="166" class="box" fill="#ffffff" stroke="#9bb0c0"/>
+  <text x="270" y="532" text-anchor="middle" class="head">Device state (3)</text>
+  <text x="270" y="569" text-anchor="middle" class="body">Active use  •  Idle</text>
+  <text x="270" y="598" text-anchor="middle" class="body">Malfunctioning or under attack</text>
+
+  <rect x="500" y="496" width="400" height="166" class="box" fill="#ffffff" stroke="#9bb0c0"/>
+  <text x="700" y="532" text-anchor="middle" class="head">Application mode (3)</text>
+  <text x="700" y="569" text-anchor="middle" class="body">Camera-only  •  Microphone-only</text>
+  <text x="700" y="598" text-anchor="middle" class="body">Camera + microphone</text>
+
+  <rect x="930" y="496" width="400" height="166" class="box" fill="#ffffff" stroke="#9bb0c0"/>
+  <text x="1130" y="532" text-anchor="middle" class="head">Environment (3)</text>
+  <text x="1130" y="569" text-anchor="middle" class="body">Windows  •  Fedora Linux</text>
+  <text x="1130" y="598" text-anchor="middle" class="body">Debian Linux virtual machine</text>
+
+  <rect x="250" y="694" width="900" height="90" class="box" fill="#e8f4f3" stroke="#69aaa2"/>
+  <text x="700" y="733" text-anchor="middle" class="head">3 environments × 3 device states × 3 modes = 27 configurations</text>
+  <text x="700" y="762" text-anchor="middle" class="small">Every combination is tested.</text>
+
+  <path d="M700 784 L700 820" class="arrow"/>
+
+  <rect x="120" y="824" width="560" height="152" class="box" fill="#f0ebfb" stroke="#9e89cc"/>
+  <text x="400" y="860" text-anchor="middle" class="head">Per configuration: 11 samples</text>
+  <text x="154" y="899" class="body">10 measured samples × 1M output bits each</text>
+  <text x="154" y="930" class="body">Used to assess entropy, throughput and output variance</text>
+  <text x="154" y="958" class="small">10M measured output bits per configuration</text>
+
+  <rect x="720" y="824" width="560" height="152" class="box" fill="#fff1e8" stroke="#d79a6e"/>
+  <text x="1000" y="860" text-anchor="middle" class="head">Plus 1 discarded sample</text>
+  <text x="754" y="899" class="body">Records system statistics, not a measured sample</text>
+  <text x="754" y="930" class="body">Timestamps for output bits, CPU and memory usage</text>
+  <text x="754" y="958" class="small">One statistics sample for each configuration</text>
+
+  <rect x="160" y="1010" width="1080" height="76" class="box" fill="#ffffff" stroke="#9bb0c0"/>
+  <text x="700" y="1042" text-anchor="middle" class="head">Totals: 270 measured samples (270M bits) + 27 discarded statistics samples = 297 runs</text>
+  <text x="700" y="1070" text-anchor="middle" class="small">Common settings for all runs: 1,024-value TRNG buffer • 48,000 Hz audio sample rate</text>
+</svg>
